@@ -3,6 +3,7 @@
 Aufruf in CI: xvfb-run -a python3 tests/gui_smoke.py song.mp3
 """
 
+import os
 import sys
 
 from gi.repository import GLib
@@ -16,6 +17,7 @@ result = {"ok": False}
 
 def start():
     win = app.props.active_window
+    win.set_default_size(900, 1000)
     win.add_files([song])
     win._auto_worker(song)          # Empfehlung (synchron im Test)
     while GLib.MainContext.default().iteration(False):
@@ -77,6 +79,40 @@ def check(win, n):
         if win.curves is None:
             print("Frequenzkurve fehlt")
             result["ok"] = False
+        GLib.timeout_add(1000, finish, win)
+        return False
+    if n > 60:
+        print("Vorschau wurde nicht fertig")
+        app.quit()
+        return False
+    GLib.timeout_add(500, check, win, n + 1)
+    return False
+
+
+def screenshot(widget, path):
+    """Rendert ein Widget (auch ein Fenster) als PNG."""
+    from gi.repository import Graphene, Gtk
+    paintable = Gtk.WidgetPaintable(widget=widget)
+    w, h = widget.get_width(), widget.get_height()
+    snap = Gtk.Snapshot()
+    paintable.snapshot(snap, w, h)
+    node = snap.to_node()
+    tex = widget.get_native().get_renderer().render_texture(node, Graphene.Rect().init(0, 0, w, h))
+    tex.save_to_png(path)
+    print("Screenshot:", path, w, "x", h)
+
+
+def finish(win):
+    shot_dir = os.environ.get("SCREENSHOT_DIR")
+    if shot_dir:
+        os.makedirs(shot_dir, exist_ok=True)
+        try:
+            # ganzer Inhalt (auch der nach unten gescrollte Teil)
+            screenshot(win.get_child().get_child().get_child(), os.path.join(shot_dir, "inhalt.png"))
+            screenshot(win, os.path.join(shot_dir, "fenster.png"))
+        except Exception as e:  # Screenshot ist nur Zugabe
+            print("Screenshot fehlgeschlagen:", e)
+    if True:  # noqa: SIM
         win.compression.set_value(35)
         win.close()
         import json
@@ -87,12 +123,6 @@ def check(win, n):
                 result["ok"] = False
         app.quit()
         return False
-    if n > 60:
-        print("Vorschau wurde nicht fertig")
-        app.quit()
-        return False
-    GLib.timeout_add(500, check, win, n + 1)
-    return False
 
 
 app.connect("activate", lambda *_: GLib.idle_add(start))

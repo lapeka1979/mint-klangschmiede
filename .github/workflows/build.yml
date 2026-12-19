@@ -31,8 +31,21 @@ jobs:
           ffmpeg -loglevel error -f lavfi -i "sine=f=220:d=20" -ac 2 /tmp/gui.mp3
           set -o pipefail
           export GTK_A11Y=none
-          PYTHONPATH=. timeout 90 xvfb-run -a /usr/bin/python3 tests/gui_smoke.py /tmp/gui.mp3 2>&1 | tee /tmp/gui.log
+          export SCREENSHOT_DIR=/tmp/shots
+          PYTHONPATH=. timeout 90 xvfb-run -a -s "-screen 0 1280x1100x24" /usr/bin/python3 tests/gui_smoke.py /tmp/gui.mp3 2>&1 | tee /tmp/gui.log
           ! grep -E "Traceback|TypeError|Exception" /tmp/gui.log
+
+      - name: Screenshots in Branch „screenshots“ ablegen
+        if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+        run: |
+          [ -f /tmp/shots/fenster.png ] || exit 0
+          cd /tmp/shots
+          git init -q -b screenshots
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git add *.png
+          git commit -qm "Screenshots ${GITHUB_SHA::7}"
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" screenshots
 
       - name: .deb bauen
         run: |
