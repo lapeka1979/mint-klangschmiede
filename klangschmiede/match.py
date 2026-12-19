@@ -16,18 +16,18 @@ MAX_BOOST_DB = 6.0
 NUMTAPS = 4097
 
 
-def decode(path: str, sample_rate: int) -> np.ndarray:
-    """Dekodiert beliebiges Audio zu float32-Stereo (Form: [samples, 2])."""
+def decode(path: str, sample_rate: int, channels: int = 2) -> np.ndarray:
+    """Dekodiert Audio zu float32 (Form: [samples, channels])."""
     proc = _proc([ffmpeg_bin(), "-hide_banner", "-nostats", "-i", path, "-vn",
-                  "-ac", "2", "-ar", str(sample_rate), "-f", "f32le", "-"])
+                  "-ac", str(channels), "-ar", str(sample_rate), "-f", "f32le", "-"])
     if proc.returncode != 0 or not proc.stdout:
         raise EngineError(f"Datei konnte nicht gelesen werden: {path}")
-    return np.frombuffer(proc.stdout, dtype=np.float32).reshape(-1, 2)
+    return np.frombuffer(proc.stdout, dtype=np.float32).reshape(-1, channels)
 
 
 def encode_wav(data: np.ndarray, path: str, sample_rate: int) -> None:
     proc = _proc([ffmpeg_bin(), "-hide_banner", "-nostats", "-y", "-f", "f32le",
-                  "-ar", str(sample_rate), "-ac", "2", "-i", "-", "-c:a", "pcm_f32le", path],
+                  "-ar", str(sample_rate), "-ac", str(data.shape[1]), "-i", "-", "-c:a", "pcm_f32le", path],
                  np.ascontiguousarray(data, dtype=np.float32).tobytes())
     if proc.returncode != 0:
         raise EngineError("Zwischendatei konnte nicht geschrieben werden.")

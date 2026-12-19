@@ -35,13 +35,22 @@ def _ratio_db(a: np.ndarray, b: np.ndarray) -> float:
     return float(10 * np.log10((np.mean(a ** 2) + 1e-20) / (np.mean(b ** 2) + 1e-20)))
 
 
-def recommend(path: str) -> Advice:
+def recommend(path: str, conservative: bool = False) -> Advice:
     x = decode(path, SR)
     adv = Advice()
 
     # --- Frequenzbalance ---------------------------------------------------
     mono = x.mean(axis=1)
-    f, psd = signal.welch(mono, fs=SR, nperseg=8192, noverlap=4096)
+    nperseg = min(8192, len(x))
+    if nperseg < 512:
+        return adv
+    if conservative:
+        # Energie beider Kanäle statt Mono-Summe: keine Auslöschung
+        # gegenphasiger Klanganteile bei der Frequenzanalyse.
+        f, power = signal.welch(x, fs=SR, nperseg=nperseg, noverlap=nperseg // 2, axis=0)
+        psd = power.mean(axis=1)
+    else:
+        f, psd = signal.welch(mono, fs=SR, nperseg=nperseg, noverlap=nperseg // 2)
     db = 10 * np.log10(psd + 1e-20)
     grid = np.geomspace(20, 16000, 120)
     curve = np.empty(len(grid))
@@ -119,4 +128,19 @@ def recommend(path: str) -> Advice:
         adv.notes.append("Song ist schon stark verdichtet – nur leichte Kompression.")
     else:
         adv.changes["compression"] = 0.45
+    if conservative:
+        # Eine Abweichung vom groben Spektralmodell ist kein erwiesener
+        # Klangfehler. Nur starke Ausreißer rechtfertigen vorsichtige Hinweise.
+        changes = dict(highpass=False, demud=bool(mud > 5),
+                       tame_highs=bool(harsh > 5), mono_bass=False,
+                       bass_boost=False, exciter=False, compression=0.0, width=1.0)
+        adv.changes = changes
+        adv.notes = []
+        if changes["demud"]:
+            adv.notes.append(f"Deutlich erhöhte Tiefmitten ({mud:+.1f} dB): sanfter dynamischer EQ.")
+        if changes["tame_highs"]:
+            adv.notes.append(f"Deutlich erhöhte Höhen ({harsh:+.1f} dB): sanfter dynamischer EQ.")
+        if not adv.notes:
+            adv.notes.append("Keine eindeutige EQ-Korrektur empfohlen; Originalklang erhalten.")
+        adv.notes.append("Keine automatische Kompression, Stereoveränderung oder künstlichen Obertöne.")
     return adv

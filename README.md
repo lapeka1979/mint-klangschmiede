@@ -6,6 +6,38 @@ Mastering für Suno-Songs unter Linux Mint, wie Mixea bei DistroKid, nur lokal u
 
 *(Screenshot wird bei jedem Build automatisch erneuert.)*
 
+## Version 2.0 – Quality First
+
+**Intelligent** ist das neue Standardprofil. Es untersucht den Song mit
+konservativen Schwellenwerten, übernimmt keine automatischen Stereo-, Exciter-
+oder Kompressionseingriffe und behält den Originalpegel bei. Nur bei auffälligen
+Frequenzbereichen wird ein sanfter dynamischer EQ vorgeschlagen bzw. angewendet.
+Falls der True Peak zu hoch ist, senkt ein konstanter Gain das Signal ab; ein
+bestimmtes LUFS-Ziel wird nicht durch einen Limiter erzwungen.
+
+**Originalgetreu** (oder Intensität 0 %) überspringt sämtliche Filter,
+Stem-Trennung, Fades, Normalisierung und Limiter. Das gewählte Zielformat wird
+weiterhin erzeugt. MP3 → MP3 und FLAC → FLAC werden dabei ohne Neukodierung
+übernommen. WAV 24 Bit kann bei höherauflösenden oder Float-Quellen quantisieren.
+Ein Formatwechsel ist nicht grundsätzlich bitidentisch.
+
+Die Intensität skaliert EQ, Kompression, Stereobreite, Sättigung und Referenz-EQ.
+Manuell aktivierte Stem-Trennung, Fades und die Lautheitszielsetzung sind bei
+Intensität über 0 % separate Funktionen. Stilprofile sind Startpunkte, keine
+garantierte Verbesserung. Für alle dynamikgeschützten Profile wird das
+Lautheitsziel nur soweit möglich ohne Limiter erreicht.
+
+Beim Wechsel eines Presets werden dessen Regler und Klangschalter übernommen.
+Beim ersten Start nach 1.x werden alte Klangregler absichtlich auf Intelligent
+zurückgesetzt, damit aggressive Alt-Einstellungen nicht weiterwirken. Ausgabeformate,
+gewählte Ordner und A/B-Einstellungen bleiben erhalten.
+
+Die A/B-Vorschau verarbeitet zuerst den **ganzen Song im ersten ausgewählten
+Exportformat** und spielt anschließend denselben Ausschnitt beider Dateien ab.
+Das dauert länger als bisher, berücksichtigt aber die tatsächliche Verarbeitung
+und den Codec. Beim Export werden die Messwerte und mögliche True-Peak- oder
+Lautheitsumfang-Abweichungen angezeigt. Diese Messungen sind keine Hörbewertung.
+
 ## Was es macht
 
 0. **Automatisch einstellen**: analysiert den markierten Song (Frequenzbalance, Bass-Stereo, Dynamik), setzt Häkchen und Regler passend und erklärt im Protokoll, warum. Beim Stapelbetrieb kann jeder Song seine eigene Empfehlung bekommen („Jeden Song automatisch einstellen“).
@@ -33,6 +65,12 @@ Mastering für Suno-Songs unter Linux Mint, wie Mixea bei DistroKid, nur lokal u
 Laufende Vorgänge lassen sich jederzeit **abbrechen**. Fertige Songs bleiben erhalten.
 
 ### Presets
+
+Die neuen Profile Intelligent, Originalgetreu, Studio Master, Vocal Clear,
+Warm & Natural, Dynamic & Punch, Disco Polo, Schlager & Pop, Dance & Techno und
+Ballade arbeiten mit klangschonenden Startwerten. Die folgenden klassischen
+Lautheitsprofile bleiben für gezielte Bearbeitung verfügbar:
+
 
 | Preset | Ziel | Wofür |
 |---|---|---|
@@ -80,6 +118,10 @@ Schalter „Ordner überwachen“ einschalten (Standard: Downloads). Jeder neue 
 ## Kommandozeile (Stapelbetrieb)
 
 ```sh
+mint-klangschmiede --cli *.mp3 --preset intelligent --formate wav
+mint-klangschmiede --cli song.wav --preset original --formate wav
+mint-klangschmiede --cli song.wav --varianten "original,intelligent,Studio Master" --formate wav
+mint-klangschmiede --cli song.wav --preset "Disco Polo" --intensitaet 20 --formate wav
 mint-klangschmiede --cli *.mp3 --preset streaming --formate wav,mp3
 mint-klangschmiede --cli song.m4a --referenz vorbild.mp3
 mint-klangschmiede --cli *.mp3 --nur-analyse
@@ -87,6 +129,9 @@ mint-klangschmiede --cli --ueberwachen ~/Downloads --auto
 mint-klangschmiede --cli --profi-installieren
 mint-klangschmiede --cli song.mp3 --profi --instrumental --spuren
 ```
+
+Mit `--varianten` werden die gewählten Profile in getrennte Unterordner exportiert;
+so bleiben sie ohne Überschreiben für den eigenen Hörvergleich verfügbar.
 
 ## Hinweis
 

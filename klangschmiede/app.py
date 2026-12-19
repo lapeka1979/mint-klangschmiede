@@ -17,7 +17,7 @@ gi.require_foreign("cairo")  # für die Frequenzkurve (Paket python3-gi-cairo)
 from gi.repository import Gdk, Gio, GLib, Gtk  # noqa: E402
 
 from . import __version__  # noqa: E402
-from .engine import (AUDIO_EXT, PRESETS, Cancelled, EngineError, album_targets, analyze,  # noqa: E402
+from .engine import (AUDIO_EXT, PRESETS, ORIGINAL_PRESET, Cancelled, EngineError, album_targets, analyze,  # noqa: E402
                      master_file, render_preview, set_cancel_event)  # noqa: E402
 
 APP_ID = "de.lapeka.Klangschmiede"
@@ -91,8 +91,9 @@ class Window(Gtk.ApplicationWindow):
         root.append(grid)
         grid.attach(Gtk.Label(label="Preset:", xalign=0), 0, 0, 1, 1)
         self.preset = Gtk.DropDown.new_from_strings(list(PRESETS))
-        self.preset.connect("notify::selected", self.on_preset)
         grid.attach(self.preset, 1, 0, 1, 1)
+        self.preset_info = Gtk.Label(xalign=0, wrap=True)
+        grid.attach(self.preset_info, 0, 3, 2, 1)
 
         self.ref_button = Gtk.Button(label="Referenzsong wählen …")
         self.ref_button.connect("clicked", self.on_pick_reference)
@@ -144,6 +145,11 @@ class Window(Gtk.ApplicationWindow):
         grid2.attach(self.compression, 1, 0, 1, 1)
         grid2.attach(Gtk.Label(label="Stereobreite:", xalign=0), 0, 1, 1, 1)
         grid2.attach(self.width, 1, 1, 1, 1)
+        self.intensity = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, 100, 5)
+        self.intensity.set_value(20)
+        self.intensity.set_tooltip_text("0 %: keine Filter oder Pegeländerung; höhere Werte verstärken Klangkorrekturen.")
+        grid2.attach(Gtk.Label(label="Mastering-Intensität:", xalign=0), 0, 4, 1, 1)
+        grid2.attach(self.intensity, 1, 4, 1, 1)
         self.saturation = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, 100, 5)
         self.saturation.set_value(20)
         self.saturation.set_tooltip_text("Sanfte Sättigung: macht den digitalen Klang runder und wärmer")
@@ -331,12 +337,13 @@ class Window(Gtk.ApplicationWindow):
         self.vocal_gain.set_format_value_func(lambda _s, v: f"{v:+.1f} dB")
         for scale, fmt in ((self.compression, "{:.0f} %"), (self.width, "{:.0f} %"),
                            (self.punch, "{:.0f} %"), (self.vocal_clean, "{:.0f} %"),
-                           (self.saturation, "{:.0f} %"),
+                           (self.saturation, "{:.0f} %"), (self.intensity, "{:.0f} %"),
                            (self.strength, "{:.0f} %"), (self.pv_pos, "{:.0f} %")):
             scale.set_draw_value(True)
             scale.set_value_pos(Gtk.PositionType.RIGHT)
             scale.set_digits(0)
             scale.set_format_value_func(lambda _s, v, f=fmt: f.format(v))
+        self.preset.connect("notify::selected", self.on_preset)
         self.on_preset()
         self.load_settings()
 
@@ -407,6 +414,7 @@ class Window(Gtk.ApplicationWindow):
             multiband=self.cb_multiband.get_active(),
             air=self.cb_air.get_active(),
             saturation=self.saturation.get_value() / 100,
+            intensity=self.intensity.get_value() / 100,
             stems=self.cb_stems.get_active() and self.stems_ready,
             vocal_gain=self.vocal_gain.get_value(),
             punch=self.punch.get_value() / 100,
@@ -478,9 +486,36 @@ class Window(Gtk.ApplicationWindow):
             self.listbox.remove(row)
 
     def on_preset(self, *_args) -> None:
-        is_ref = self.preset_name() == REF_PRESET
+        name = self.preset_name()
+        is_ref = name == REF_PRESET
         for w in (self.ref_button, self.ref_label, self.strength, self.strength_label):
             w.set_visible(is_ref)
+        if not hasattr(self, "intensity"):
+            return
+        preset = PRESETS[name]
+        if preset.bypass:
+            info = "Keine Klang- oder Pegelbearbeitung; nur Ausgabeformat."
+        elif preset.preserve_level:
+            info = "Originalpegel erhalten; bei Bedarf Spitzenpegel durch konstante Absenkung schützen."
+        elif preset.preserve_dynamics:
+            info = "Zielpegel nur soweit ohne Limiter möglich; Dynamik bleibt Vorrang."
+        else:
+            info = "Klassisches Mastering mit festem Lautheitsziel und Limiter."
+        self.preset_info.set_text(info)
+        for field, cb in (("highpass", self.cb_highpass), ("tame_highs", self.cb_highs),
+                          ("demud", self.cb_mud), ("mono_bass", self.cb_bass),
+                          ("bass_boost", self.cb_boost), ("presence", self.cb_presence),
+                          ("exciter", self.cb_exciter), ("dynamic_eq", self.cb_dyneq),
+                          ("multiband", self.cb_multiband), ("air", self.cb_air),
+                          ("trim_silence", self.cb_trim)):
+            cb.set_active(getattr(preset, field))
+        for field, scale in (("compression", self.compression), ("width", self.width),
+                             ("saturation", self.saturation), ("intensity", self.intensity),
+                             ("match_strength", self.strength)):
+            scale.set_value(getattr(preset, field) * 100)
+        self.fade.set_value(preset.fade_out)
+        if name == ORIGINAL_PRESET:
+            self.cb_stems.set_active(False)
 
     def on_pick_reference(self, _b) -> None:
         def chosen(paths):
@@ -543,7 +578,7 @@ class Window(Gtk.ApplicationWindow):
         self._ui(self.progress.pulse)
         try:
             from .advisor import recommend
-            adv = recommend(src)
+            adv = recommend(src, conservative=True)
             self._ui(self._apply_advice, adv, Path(src).name)
         except Exception as e:
             self._ui(self.write, f"Automatische Einstellung fehlgeschlagen: {e}")
@@ -814,7 +849,7 @@ class Window(Gtk.ApplicationWindow):
             "auto_batch": self.cb_auto_batch, "album": self.cb_album, "wav16": self.cb_wav16,
             "presence": self.cb_presence, "exciter": self.cb_exciter,
             "dyneq": self.cb_dyneq, "multiband": self.cb_multiband, "air": self.cb_air,
-            "saturation": self.saturation,
+            "saturation": self.saturation, "intensity": self.intensity,
             "stems": self.cb_stems, "vocal_gain": self.vocal_gain, "punch": self.punch,
             "vocal_clean": self.vocal_clean, "instrumental": self.cb_instrumental,
             "export_stems": self.cb_export_stems,
@@ -827,8 +862,15 @@ class Window(Gtk.ApplicationWindow):
                 data = json.load(fh)
         except (OSError, ValueError):
             return
+        names = list(PRESETS)
+        # 1.x-Voreinstellungen können die alten aggressiven Schalter enthalten.
+        # Beim ersten Start von 2.0 bewusst das neue sichere Profil übernehmen.
+        migrated = data.get("quality_schema") != 2
+        if not migrated and data.get("preset") in names:
+            self.preset.set_selected(names.index(data["preset"]))
+        keep = {"wav", "wav16", "flac", "mp3", "level", "pv_pos"}
         for key, w in self._widgets().items():
-            if key not in data:
+            if key not in data or (migrated and key not in keep):
                 continue
             if isinstance(w, Gtk.CheckButton):
                 w.set_active(bool(data[key]))
@@ -836,9 +878,6 @@ class Window(Gtk.ApplicationWindow):
                 w.set_value(float(data[key]))
         if data.get("stem_quality") in (0, 1):
             self.stem_quality.set_selected(data["stem_quality"])
-        names = list(PRESETS)
-        if data.get("preset") in names:
-            self.preset.set_selected(names.index(data["preset"]))
         if data.get("reference") and os.path.exists(data["reference"]):
             self.reference = data["reference"]
             self.ref_label.set_text(Path(self.reference).name)
@@ -853,7 +892,7 @@ class Window(Gtk.ApplicationWindow):
         data = {k: (w.get_active() if isinstance(w, Gtk.CheckButton) else w.get_value())
                 for k, w in self._widgets().items()}
         data.update(stem_quality=self.stem_quality.get_selected())
-        data.update(preset=self.preset_name(), reference=self.reference, out_dir=self.out_dir,
+        data.update(quality_schema=2, preset=self.preset_name(), reference=self.reference, out_dir=self.out_dir,
                     watch_folder=self.watch_folder)
         try:
             os.makedirs(os.path.dirname(CONFIG), exist_ok=True)
@@ -933,14 +972,14 @@ class Window(Gtk.ApplicationWindow):
             try:
                 before = analyze(f)
                 song_settings = settings
-                if auto:
+                if auto and not (settings.intelligent or settings.bypass or settings.intensity <= 0):
                     progress("automatische Empfehlung …", 0.02)
                     from .advisor import recommend
-                    adv = recommend(f)
+                    adv = recommend(f, conservative=True)
                     song_settings = replace(settings, **adv.changes)
                     self._ui(self.write, f"• {name}: " + " ".join(adv.notes))
                 if f in targets:
-                    song_settings = replace(song_settings, target_lufs=targets[f])
+                    song_settings = replace(song_settings, target_lufs=targets[f], preserve_level=False)
                 outs = master_file(f, out_dir, song_settings, progress)
                 first = next(iter(outs.values()))
                 after = analyze(str(first))

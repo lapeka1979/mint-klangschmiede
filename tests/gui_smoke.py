@@ -19,6 +19,14 @@ result = {"ok": False}
 def start():
     win = app.props.active_window
     win.set_default_size(1180, 800)
+    from klangschmiede.engine import PRESETS
+    names = list(PRESETS)
+    win.preset.set_selected(names.index("Laut (−10 LUFS)"))
+    assert win.current_settings().compression == 0.8
+    win.preset.set_selected(names.index("Dynamisch (−16 LUFS)"))
+    assert win.current_settings().compression == 0.25
+    win.preset.set_selected(names.index("Intelligent"))
+    assert win.current_settings().intensity == 0.2
     win.add_files([song])
     win._auto_worker(song)          # Empfehlung (synchron im Test)
     while GLib.MainContext.default().iteration(False):

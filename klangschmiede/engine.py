@@ -62,13 +62,34 @@ class Settings:
     # Ausgabe
     formats: tuple[str, ...] = ("wav", "mp3")
     sample_rate: int = 44100
+    intensity: float = 1.0         # Stärke der Klangkorrekturen (0 = Bypass)
+    bypass: bool = False           # keine Filter, Pegeländerung oder Stem-Trennung
+    intelligent: bool = False      # konservative, songbezogene Analyse
+    preserve_dynamics: bool = False  # ausschließlich konstanter Pegel statt Limiter
+    preserve_level: bool = False   # nicht auf einen festen LUFS-Wert zwingen
 
+
+INTELLIGENT_PRESET = "Intelligent"
+ORIGINAL_PRESET = "Originalgetreu"
+GENTLE = Settings(highpass=False, tame_highs=False, demud=False, mono_bass=False,
+                  air=False, saturation=0, compression=0, trim_silence=False,
+                  multiband=False, preserve_dynamics=True, intensity=0.2)
 
 PRESETS: dict[str, Settings] = {
+    INTELLIGENT_PRESET: replace(GENTLE, intelligent=True, preserve_level=True),
+    ORIGINAL_PRESET: replace(GENTLE, bypass=True, intensity=0),
+    "Studio Master": replace(GENTLE, intelligent=True, intensity=0.4, compression=0.2),
+    "Vocal Clear": replace(GENTLE, presence=True, tame_highs=True, intensity=0.35),
+    "Warm & Natural": replace(GENTLE, saturation=0.25, intensity=0.4),
+    "Dynamic & Punch": replace(GENTLE, preserve_level=True),
+    "Disco Polo": replace(GENTLE, presence=True, bass_boost=True, intensity=0.35),
+    "Schlager & Pop": replace(GENTLE, presence=True, intensity=0.3),
+    "Dance & Techno": replace(GENTLE, bass_boost=True, target_lufs=-11, intensity=0.4),
+    "Ballade": replace(GENTLE, target_lufs=-16, intensity=0.15),
     "Streaming (−14 LUFS)": Settings(),
     "Laut (−10 LUFS)": Settings(target_lufs=-10.0, true_peak=-1.0, lra=7.0, compression=0.8),
     "Dynamisch (−16 LUFS)": Settings(target_lufs=-16.0, lra=14.0, compression=0.25),
-    "Referenzsong angleichen": Settings(),
+    "Referenzsong angleichen": replace(GENTLE, match_strength=0.35, intensity=0.5),
 }
 
 FORMAT_ARGS = {
@@ -175,12 +196,16 @@ def _proc(args: list[str], input_bytes: bytes | None = None) -> subprocess.Compl
                 p.wait()
                 for t in threads:
                     t.join(timeout=2)
+                p.stdout.close()
+                p.stderr.close()
                 if _cancelled():
                     raise Cancelled("Abgebrochen.") from None
                 raise EngineError(f"ffmpeg hat nach {STEP_TIMEOUT // 60} Minuten nicht "
                                   "geantwortet und wurde abgebrochen.") from None
     for t in threads:
         t.join()
+    p.stdout.close()
+    p.stderr.close()
     return subprocess.CompletedProcess(args, p.returncode, b"".join(out_chunks), b"".join(err_chunks))
 
 
@@ -245,27 +270,36 @@ def build_chain(s: Settings, bounds: tuple[float, float] | None = None) -> str:
     Eingang [0:a], Ausgang [pre]. Reihenfolge: Aufräumen → Klangfarbe →
     Kompression (Mehrband) → Stereo (Mitte/Seite) → Sättigung.
     """
-    steps: list[str] = ["aformat=sample_fmts=fltp:channel_layouts=stereo"]
+    strength = max(0.0, min(1.0, s.intensity))
+    if s.bypass or strength == 0:
+        return "[0:a]anull[pre]"
+    if not bounds and not any((s.highpass, s.demud and not s.dynamic_eq,
+                               s.tame_highs and not s.dynamic_eq, s.bass_boost, s.presence,
+                               s.exciter, s.compression, abs(s.width - 1) > 0.01,
+                               s.mono_bass, s.air, s.saturation)):
+        return "[0:a]anull[pre]"
+    needs_stereo = not s.preserve_dynamics or s.mono_bass or s.air or abs(s.width - 1) > 0.01
+    steps: list[str] = ["aformat=sample_fmts=fltp" + (":channel_layouts=stereo" if needs_stereo else "")]
     if bounds:
         steps += [f"atrim=start={bounds[0]:.3f}:end={bounds[1] + 0.05:.3f}",
                   "asetpts=PTS-STARTPTS", "afade=t=in:d=0.01"]
     if s.highpass:
-        steps.append("highpass=f=30:poles=2")
+        steps.append(f"highpass=f=30:poles=2:m={strength:.3f}")
     if not s.dynamic_eq:  # sonst erledigt das dynamics.py vorher, nur bei Bedarf
         if s.demud:
-            steps.append("equalizer=f=300:t=q:w=1.0:g=-2")
+            steps.append(f"equalizer=f=300:t=q:w=1.0:g={-2 * strength:g}")
         if s.tame_highs:
-            steps.append("deesser=i=0.35:m=0.5:f=0.5:s=o")
-            steps.append("equalizer=f=9500:t=q:w=1.2:g=-2")
+            steps.append(f"deesser=i={0.35 * strength:g}:m=0.5:f=0.5:s=o")
+            steps.append(f"equalizer=f=9500:t=q:w=1.2:g={-2 * strength:g}")
     if s.bass_boost:
-        steps.append("bass=g=2.5:f=90:t=q:w=0.7")
+        steps.append(f"bass=g={2.5 * strength:g}:f=90:t=q:w=0.7")
     if s.presence:
-        steps.append("equalizer=f=3000:t=q:w=1.0:g=1.5")
+        steps.append(f"equalizer=f=3000:t=q:w=1.0:g={1.5 * strength:g}")
     if s.exciter:
-        steps.append("aexciter=amount=1.5:drive=6:freq=6000:ceil=20000:blend=0")
+        steps.append(f"aexciter=amount={1.5 * strength:g}:drive=6:freq=6000:ceil=20000:blend=0")
 
     graph = "[0:a]" + ",".join(steps)
-    c = max(0.0, min(1.0, s.compression))
+    c = max(0.0, min(1.0, s.compression)) * strength
     if c > 0 and s.multiband:
         # Drei Bänder (Linkwitz-Riley, summiert exakt flach), je eigener Kompressor
         bands = (
@@ -280,18 +314,19 @@ def build_chain(s: Settings, bounds: tuple[float, float] | None = None) -> str:
         graph += (f",acompressor=threshold={-14 - 10 * c:.1f}dB:ratio={1.5 + 2.5 * c:.2f}"
                   ":attack=25:release=250:knee=6")
 
-    if abs(s.width - 1.0) > 0.01:
-        graph += f",stereotools=mlev=1:slev={max(0.0, min(2.0, s.width)):.2f}"
+    width = 1 + (s.width - 1) * strength
+    if abs(width - 1.0) > 0.01:
+        graph += f",stereotools=mlev=1:slev={max(0.0, min(2.0, width)):.2f}"
     if s.mono_bass or s.air:
         # Mitte/Seite: L/R -> M/S, nur die Seite bearbeiten, zurück nach L/R
         ms = ["pan=stereo|c0=0.5*c0+0.5*c1|c1=0.5*c0-0.5*c1"]
         if s.mono_bass:
-            ms += ["highpass=f=120:poles=2:c=FR", "highpass=f=120:poles=2:c=FR"]
+            ms += [f"highpass=f=120:poles=2:c=FR:m={strength:.3f}"] * 2
         if s.air:
-            ms.append("highshelf=f=8000:g=2:c=FR")
+            ms.append(f"highshelf=f=8000:g={2 * strength:g}:c=FR")
         ms.append("pan=stereo|c0=c0+c1|c1=c0-c1")
         graph += "," + ",".join(ms)
-    sat = max(0.0, min(1.0, s.saturation))
+    sat = max(0.0, min(1.0, s.saturation)) * strength
     if sat > 0.01:
         drive, wet = 3 + 9 * sat, 0.5 * sat
         graph += (f",asplit=2[sd][sw];[sw]volume={drive:.1f}dB,asoftclip=type=tanh:oversample=2,"
@@ -362,20 +397,25 @@ def render_preview(
     ff = ffmpeg_bin()
     folder = tempfile.mkdtemp(prefix="klangschmiede-vorschau-")
     try:
-        total = duration(src)
+        # Erst den vollständigen Song im gewählten Exportformat mastern.
+        # Die Analyse/dynamische Verarbeitung muss dem echten Export entsprechen.
+        fmt = settings.formats[0] if settings.formats else "wav"
+        timing = {}
+        def sub(msg, frac):
+            say(msg, 0.05 + 0.75 * frac)
+        outs = master_file(src, folder, replace(settings, formats=(fmt,), instrumental=False,
+                                                export_stems=False), sub, timing=timing)
+        rendered = outs[fmt]
+        offset = timing.get("source_start", 0.0)
+        total = min(duration(str(rendered)), max(0.0, duration(src) - offset))
         seconds = min(seconds, total) if total > 0 else seconds
         start = max(0.0, min(total - seconds, total * start_fraction)) if total > 0 else 0.0
-        say("Ausschnitt wird erstellt …", 0.05)
+        say(f"A/B-Ausschnitt aus Export ({fmt.upper()}) …", 0.82)
         clip = os.path.join(folder, "ausschnitt.wav")
-        _run([ff, "-hide_banner", "-nostats", "-y", "-ss", f"{start:.2f}", "-t", f"{seconds:.2f}",
-              "-i", src, "-ac", "2", "-ar", str(settings.sample_rate), "-c:a", "pcm_f32le", clip])
-
-        def sub(msg, frac):
-            say(msg, 0.1 + 0.75 * frac)
-
-        outs = master_file(clip, folder, replace(settings, formats=("wav",), instrumental=False,
-                                                 export_stems=False), sub)
-        master = outs["wav"]
+        master = Path(folder) / "B_export.wav"
+        for source, dest, pos in ((src, clip, start + offset), (str(rendered), str(master), start)):
+            _run([ff, "-hide_banner", "-nostats", "-y", "-ss", f"{pos:.6f}", "-i", source,
+                  "-t", f"{seconds:.6f}", "-map", "0:a:0", "-c:a", "pcm_f32le", dest])
         after = analyze(str(master))
         before = analyze(clip)
 
@@ -385,11 +425,12 @@ def render_preview(
             # sein Peak es erlaubt, den Master bei Bedarf auf dasselbe Niveau absenken.
             say("Lautstärken werden angeglichen …", 0.9)
             headroom = settings.true_peak - before.true_peak
-            common = min(after.lufs, before.lufs + headroom)
+            common = min(after.lufs, before.lufs, before.lufs + headroom,
+                         after.lufs + settings.true_peak - after.true_peak)
             original = Path(folder) / "A_original.wav"
             _run([ff, "-hide_banner", "-nostats", "-y", "-i", clip,
                   "-af", f"volume={common - before.lufs:.2f}dB", "-c:a", "pcm_f32le", str(original)])
-            if after.lufs - common > 0.05:
+            if abs(after.lufs - common) > 0.01:
                 quiet = Path(folder) / "B_master.wav"
                 _run([ff, "-hide_banner", "-nostats", "-y", "-i", str(master),
                       "-af", f"volume={common - after.lufs:.2f}dB", "-c:a", "pcm_f32le", str(quiet)])
@@ -408,6 +449,7 @@ def master_file(
     progress: Callable[[str, float], None] | None = None,
     out_stem: str | None = None,
     meta_src: str | None = None,
+    timing: dict | None = None,
 ) -> dict[str, Path]:
     """Mastert eine Datei und gibt die erzeugten Ausgabedateien zurück.
 
@@ -421,6 +463,21 @@ def master_file(
     work_input = src
     tmpdir = tempfile.mkdtemp(prefix="klangschmiede-")
     try:
+        if s.bypass or s.intensity <= 0:
+            say("Originalgetreu: keine Klang- oder Pegelbearbeitung", 0.1)
+            outputs = export_audio(src, src, out_dir, s, say, out_stem, meta_src, bypass=True)
+            say("Fertig", 1.0)
+            return outputs
+        if s.intelligent:
+            from .advisor import recommend
+            adv = recommend(src, conservative=True)
+            say("Intelligente Analyse: " + " ".join(adv.notes), 0.01)
+            # Manuell aktivierte Korrekturen bleiben möglich. Die Automatik
+            # ergänzt ausschließlich vorsichtige EQ-Korrekturen.
+            for key in ("highpass", "demud", "tame_highs"):
+                setattr(s, key, getattr(s, key) or adv.changes.get(key, False))
+        if s.preserve_dynamics:
+            s.sample_rate = native_sample_rate(src) or s.sample_rate
         if s.stems:
             from . import stems as stem_mod
             outer = say
@@ -444,9 +501,10 @@ def master_file(
             ref_an = analyze(s.reference)
             s.target_lufs = max(-20.0, min(-7.0, round(ref_an.lufs, 1)))
             say("Klang wird an die Referenz angeglichen …", 0.15)
-            work_input = os.path.join(tmpdir, "matched.wav")
-            match.match_to_reference(src, s.reference, work_input,
-                                     strength=s.match_strength, sample_rate=s.sample_rate)
+            matched = os.path.join(tmpdir, "matched.wav")
+            match.match_to_reference(work_input, s.reference, matched,
+                                     strength=s.match_strength * s.intensity, sample_rate=s.sample_rate)
+            work_input = matched
 
         total = max(1.0, duration(work_input))
 
@@ -458,8 +516,9 @@ def master_file(
         if s.dynamic_eq and (s.tame_highs or s.demud):
             say("Dynamischer EQ …", 0.25)
             from . import dynamics, match
-            x = match.decode(work_input, s.sample_rate)
-            y, stats = dynamics.process(x, s.sample_rate, harsh=s.tame_highs, mud=s.demud)
+            channels = native_channels(work_input) if s.preserve_dynamics else 2
+            x = match.decode(work_input, s.sample_rate, channels=channels or 2)
+            y, stats = dynamics.process(x, s.sample_rate, harsh=s.tame_highs, mud=s.demud, amount=s.intensity)
             del x
             if stats and any(v > 0 for v in stats.values()):
                 say("Dynamischer EQ: " + ", ".join(f"{k} Ø −{v:.1f} dB" for k, v in stats.items()), 0.28)
@@ -468,37 +527,42 @@ def master_file(
             del y
         say("Stille wird gesucht …", 0.3)
         bounds = silence_bounds(work_input) if s.trim_silence else None
+        if timing is not None:
+            timing["source_start"] = bounds[0] if bounds else 0.0
         step("Messung (Durchgang 1) …", 0.35, 0.6)
         chain = build_chain(s, bounds)
-        proc = _run([ff, "-hide_banner", "-nostats", "-i", work_input,
-                     "-filter_complex", chain + ";[pre]" + _loudnorm(s, None) + "[out]",
-                     "-map", "[out]", "-f", "null", "-"])
-        measured = _parse_loudnorm(proc.stderr.decode(errors="replace"))
-
-        step("Mastering (Durchgang 2) …", 0.6, 0.85)
         master_wav = os.path.join(tmpdir, "master.wav")
-        _run([ff, "-hide_banner", "-nostats", "-y", "-i", work_input,
-              "-filter_complex", chain + ";[pre]" + _loudnorm(s, measured)
-              + f",alimiter=limit={10 ** (s.true_peak / 20):.4f}:level=disabled:attack=5:release=50"
-              + f",aresample={s.sample_rate}[out]",
-              "-map", "[out]", "-c:a", "pcm_f32le", master_wav])
-
+        if s.preserve_dynamics:
+            # Pegel nach Resampling messen; nur konstante Verstärkung, niemals
+            # dynamisches loudnorm oder Limiter erzwingen.
+            processed = os.path.join(tmpdir, "processed.wav")
+            _run([ff, "-hide_banner", "-nostats", "-y", "-i", work_input,
+                  "-filter_complex", chain, "-map", "[pre]", "-ar", str(s.sample_rate),
+                  "-c:a", "pcm_f32le", processed])
+            set_step_progress(None)
+            measured = analyze(processed)
+            gain = 0.0 if s.preserve_level else s.target_lufs - measured.lufs
+            if measured.lufs <= -70:
+                gain = 0.0
+            gain = min(gain, s.true_peak - measured.true_peak - 0.1)
+            say(f"Dynamikgeschützt: konstanter Pegel {gain:+.2f} dB (kein Limiter)", 0.65)
+            _run([ff, "-hide_banner", "-nostats", "-y", "-i", processed,
+                  "-af", f"volume={gain:.4f}dB", "-c:a", "pcm_f32le", master_wav])
+        else:
+            proc = _run([ff, "-hide_banner", "-nostats", "-i", work_input,
+                         "-filter_complex", chain + ";[pre]" + _loudnorm(s, None) + "[out]",
+                         "-map", "[out]", "-f", "null", "-"])
+            measured = _parse_loudnorm(proc.stderr.decode(errors="replace"))
+            step("Mastering (Durchgang 2) …", 0.6, 0.85)
+            _run([ff, "-hide_banner", "-nostats", "-y", "-i", work_input,
+                  "-filter_complex", chain + ";[pre]" + _loudnorm(s, measured)
+                  + f",alimiter=limit={10 ** (s.true_peak / 20):.4f}:level=disabled:attack=5:release=50:latency=1"
+                  + f",aresample={s.sample_rate}[out]",
+                  "-map", "[out]", "-c:a", "pcm_f32le", master_wav])
         set_step_progress(None)
-        fade = None
-        if s.fade_out > 0:
-            length = duration(master_wav)
-            d = min(s.fade_out, length / 2)
-            fade = f"afade=t=out:st={length - d:.3f}:d={d:.3f}:curve=qsin"
-
-        outputs = output_paths(src, out_dir, s.formats, out_stem)
-        for i, (fmt, dest) in enumerate(outputs.items()):
-            say(f"Export {fmt.upper()} …", 0.85 + 0.15 * i / max(1, len(outputs)))
-            # Titel/Interpret usw. aus der Originaldatei übernehmen, Cover weglassen
-            _run([ff, "-hide_banner", "-nostats", "-y", "-i", master_wav, "-i", meta_src or src,
-                  "-map", "0:a", "-map_metadata", "1", *_filters(fade, FORMAT_FILTER.get(fmt)),
-                  *FORMAT_ARGS[fmt][1], str(dest)])
+        outputs = export_audio(src, master_wav, out_dir, s, say, out_stem, meta_src)
         if s.stems and s.instrumental:
-            say("Instrumental-Version wird gemastert …", 0.95)
+            say("Instrumental-Version wird gemastert …", 0.98)
             inst = master_file(instrumental_src, out_dir,
                                replace(s, stems=False, instrumental=False, export_stems=False),
                                None, (out_stem or Path(src).stem) + "_instrumental", meta_src or src)
@@ -508,6 +572,60 @@ def master_file(
     finally:
         set_step_progress(None)
         shutil.rmtree(tmpdir, ignore_errors=True)
+
+
+def native_sample_rate(path: str) -> int:
+    return _stream_integer(path, "sample_rate")
+
+
+def native_channels(path: str) -> int:
+    return _stream_integer(path, "channels")
+
+
+def _stream_integer(path: str, field: str) -> int:
+    exe = shutil.which("ffprobe")
+    if not exe:
+        return 0
+    proc = _run([exe, "-v", "error", "-select_streams", "a:0", "-show_entries",
+                 f"stream={field}", "-of", "default=nw=1:nk=1", path])
+    return int(_num(proc.stdout.decode().strip(), 0))
+
+
+def export_audio(src, master, out_dir, s, say, out_stem=None, meta_src=None, bypass=False):
+    ff = ffmpeg_bin()
+    fade = None
+    if not bypass and s.fade_out > 0:
+        length = duration(str(master))
+        d = min(s.fade_out, length / 2)
+        fade = f"afade=t=out:st={length - d:.3f}:d={d:.3f}:curve=qsin"
+    outputs = output_paths(src, out_dir, s.formats, out_stem)
+    before = analyze(src) if not bypass else None
+    for i, (fmt, dest) in enumerate(outputs.items()):
+        say(f"Export {fmt.upper()} …", 0.85 + 0.13 * i / max(1, len(outputs)))
+        if dest.resolve() == Path(src).resolve():
+            raise EngineError("Ausgabe würde das Original überschreiben.")
+        # MP3/FLAC im Originalmodus nicht nochmals kodieren.
+        copy = bypass and fmt in ("mp3", "flac") and Path(src).suffix.lower() == "." + fmt
+        args = ["-c:a", "copy"] if copy else FORMAT_ARGS[fmt][1]
+        filters = [] if copy else _filters(fade, FORMAT_FILTER.get(fmt))
+        fd, tmp = tempfile.mkstemp(prefix=".klangschmiede-", suffix=dest.suffix, dir=dest.parent)
+        os.close(fd)
+        partial = Path(tmp)
+        try:
+            _run([ff, "-hide_banner", "-nostats", "-y", "-i", str(master), "-i", meta_src or src,
+                  "-map", "0:a:0", "-map_metadata", "1", *filters, *args, str(partial)])
+            if not bypass:
+                measured = analyze(str(partial))
+                say(f"{fmt.upper()}: {measured.text()}", 0.85 + 0.13 * (i + 1) / max(1, len(outputs)))
+                if before.lra - measured.lra > 2:
+                    say(f"Hinweis: Lautheitsumfang um {before.lra - measured.lra:.1f} LU reduziert.",
+                        0.85 + 0.13 * (i + 1) / max(1, len(outputs)))
+                if measured.true_peak > s.true_peak + 0.2:
+                    say(f"Hinweis: {fmt.upper()} überschreitet True-Peak-Ziel nach Export.", 0.85 + 0.13 * (i + 1) / max(1, len(outputs)))
+            os.replace(partial, dest)
+        finally:
+            partial.unlink(missing_ok=True)
+    return outputs
 
 
 ALBUM_MAX_SPREAD = 3.0  # LU: so weit dürfen Songs im Album vom Ziel abweichen

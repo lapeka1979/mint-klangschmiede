@@ -23,8 +23,11 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--trennqualitaet", choices=["schnell", "hoch"], default="schnell",
                    help="Profi-Modus: hoch = htdemucs_ft (sauberer, ca. 4x länger)")
     p.add_argument("--profi-installieren", action="store_true", help="Demucs für den Profi-Modus installieren")
-    p.add_argument("--preset", default="Streaming (−14 LUFS)",
-                   help="Preset-Name oder: streaming, laut, dynamisch")
+    p.add_argument("--preset", default="Intelligent",
+                   help="Preset-Name oder: intelligent, original, streaming, laut, dynamisch")
+    p.add_argument("--varianten", metavar="PROFILE",
+                   help="Kommagetrennte Profile zum Vergleich, jeweils in eigenem Unterordner")
+    p.add_argument("--intensitaet", type=int, choices=range(101), metavar="0–100", help="Mastering-Intensität in Prozent")
     p.add_argument("--referenz", help="Referenzsong für den Klangabgleich")
     p.add_argument("--ziel", help="Ausgabeordner (Standard: Unterordner 'klangschmiede')")
     p.add_argument("--formate", default="wav,mp3", help="wav,flac,mp3")
@@ -39,15 +42,31 @@ def main(argv: list[str] | None = None) -> int:
             print(e, file=sys.stderr)
             return 1
 
-    short = {"streaming": 0, "laut": 1, "dynamisch": 2}
-    names = list(PRESETS)
-    name = names[short[a.preset]] if a.preset in short else a.preset
+    short = {"streaming": "Streaming (−14 LUFS)", "laut": "Laut (−10 LUFS)",
+             "dynamisch": "Dynamisch (−16 LUFS)", "intelligent": "Intelligent",
+             "original": "Originalgetreu"}
+    name = short.get(a.preset, a.preset)
+    if a.referenz and name == "Intelligent":
+        name = "Referenzsong angleichen"
     if name not in PRESETS:
         p.error(f"Unbekanntes Preset: {a.preset}")
     settings = replace(PRESETS[name], formats=tuple(f.strip() for f in a.formate.split(",") if f.strip()),
                        reference=a.referenz, stems=a.profi, instrumental=a.instrumental,
                        export_stems=a.spuren, stem_quality=a.trennqualitaet)
 
+    if a.intensitaet is not None:
+        settings = replace(settings, intensity=a.intensitaet / 100)
+    variants = []
+    if a.varianten:
+        if a.ueberwachen or a.nur_analyse:
+            p.error("--varianten ist nur für den Export ausgewählter Dateien gedacht.")
+        for raw in a.varianten.split(","):
+            key = raw.strip()
+            key = short.get(key, key)
+            if key not in PRESETS:
+                p.error(f"Unbekanntes Variantenprofil: {key}")
+            if key not in variants:
+                variants.append(key)
     if a.ueberwachen:
         return watch(a.ueberwachen, settings, a.auto)
     if not a.dateien:
@@ -60,10 +79,18 @@ def main(argv: list[str] | None = None) -> int:
             if a.nur_analyse:
                 continue
             out_dir = a.ziel or str(Path(f).resolve().parent / "klangschmiede")
-            outs = master_file(f, out_dir, auto_settings(f, settings) if a.auto else settings,
-                               lambda m, _: print("  " + m))
-            for path in outs.values():
-                print(f"  → {path}  ({analyze(str(path)).text()})")
+            profiles = [(name, settings)] if not variants else [
+                (profile, replace(PRESETS[profile], formats=settings.formats,
+                                  reference=a.referenz if profile == "Referenzsong angleichen" else None,
+                                  **({"intensity": a.intensitaet / 100} if a.intensitaet is not None else {})))
+                for profile in variants]
+            for profile, chosen in profiles:
+                dest = str(Path(out_dir) / profile) if variants else out_dir
+                print(f"  Profil: {profile}")
+                outs = master_file(f, dest, auto_settings(f, chosen) if a.auto else chosen,
+                                   lambda m, _: print("  " + m))
+                for path in outs.values():
+                    print(f"  → {path}  ({analyze(str(path)).text()})")
         except EngineError as e:
             ok = False
             print(f"{f}: {e}", file=sys.stderr)
@@ -72,7 +99,9 @@ def main(argv: list[str] | None = None) -> int:
 
 def auto_settings(path: str, settings):
     from .advisor import recommend
-    adv = recommend(path)
+    if settings.bypass or settings.intelligent or settings.intensity <= 0:
+        return settings
+    adv = recommend(path, conservative=True)
     for note in adv.notes:
         print("  • " + note)
     return replace(settings, **adv.changes)
