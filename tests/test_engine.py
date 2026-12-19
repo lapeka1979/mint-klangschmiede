@@ -183,6 +183,16 @@ class EngineTest(unittest.TestCase):
         self.assertEqual(w.poll(), [str(folder / "neu.mp3")])
         self.assertEqual(w.poll(), [])                       # nur einmal melden
 
+    def test_fortschritt(self):
+        seen = []
+        master_file(str(self.song), str(self.dir / "fort"),
+                    replace(PRESETS["Streaming (−14 LUFS)"], formats=("mp3",)),
+                    lambda m, f: seen.append((m, f)))
+        fracs = [f for _, f in seen]
+        self.assertEqual(fracs, sorted(fracs))                      # nur vorwärts
+        self.assertTrue(any("%" in m for m, _ in seen))            # Prozent je Schritt
+        self.assertEqual(fracs[-1], 1.0)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -108,27 +108,67 @@ def _cancelled() -> bool:
     return bool(ev and ev.is_set())
 
 
+def set_step_progress(callback: Callable[[float], None] | None) -> None:
+    """Rückmeldung der Abspielzeit (Sekunden) während eines ffmpeg-Schritts."""
+    _local.step_cb = callback
+
+
 def _proc(args: list[str], input_bytes: bytes | None = None) -> subprocess.CompletedProcess:
-    """Wie subprocess.run, aber abbrechbar und mit Zeitlimit."""
+    """Wie subprocess.run, aber abbrechbar, mit Zeitlimit und Fortschritt."""
     if _cancelled():
         raise Cancelled("Abgebrochen.")
+    step_cb = getattr(_local, "step_cb", None)
+    if step_cb and args and os.path.basename(args[0]).startswith("ffmpeg"):
+        args = [args[0], "-progress", "pipe:2", *args[1:]]
     p = subprocess.Popen(args, stdin=subprocess.PIPE if input_bytes is not None else subprocess.DEVNULL,
                          stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    out_chunks: list[bytes] = []
+    err_chunks: list[bytes] = []
+
+    def read_out():
+        for chunk in iter(lambda: p.stdout.read(65536), b""):
+            out_chunks.append(chunk)
+
+    def read_err():
+        for line in iter(p.stderr.readline, b""):
+            err_chunks.append(line)
+            if step_cb and line.startswith(b"out_time_us="):
+                try:
+                    step_cb(int(line[12:]) / 1e6)
+                except (ValueError, Exception):  # Fortschritt ist nur Anzeige
+                    pass
+
+    def write_in():
+        try:
+            p.stdin.write(input_bytes)
+            p.stdin.close()
+        except (BrokenPipeError, OSError):
+            pass
+
+    threads = [threading.Thread(target=read_out, daemon=True),
+               threading.Thread(target=read_err, daemon=True)]
+    if input_bytes is not None:
+        threads.append(threading.Thread(target=write_in, daemon=True))
+    for t in threads:
+        t.start()
     deadline = time.monotonic() + STEP_TIMEOUT
-    feed = input_bytes
     while True:
         try:
-            out, err = p.communicate(feed, timeout=0.3)
-            return subprocess.CompletedProcess(args, p.returncode, out, err)
+            p.wait(timeout=0.3)
+            break
         except subprocess.TimeoutExpired:
-            feed = None  # Eingabe wurde bereits übergeben
             if _cancelled() or time.monotonic() > deadline:
                 p.kill()
-                p.communicate()
+                p.wait()
+                for t in threads:
+                    t.join(timeout=2)
                 if _cancelled():
                     raise Cancelled("Abgebrochen.") from None
                 raise EngineError(f"ffmpeg hat nach {STEP_TIMEOUT // 60} Minuten nicht "
                                   "geantwortet und wurde abgebrochen.") from None
+    for t in threads:
+        t.join()
+    return subprocess.CompletedProcess(args, p.returncode, b"".join(out_chunks), b"".join(err_chunks))
 
 
 def _run(args: list[str], input_bytes: bytes | None = None) -> subprocess.CompletedProcess:
@@ -357,15 +397,23 @@ def master_file(
             match.match_to_reference(src, s.reference, work_input,
                                      strength=s.match_strength, sample_rate=s.sample_rate)
 
-        say("Messung (Durchgang 1) …", 0.35)
+        total = max(1.0, duration(work_input))
+
+        def step(msg: str, lo: float, hi: float) -> None:
+            say(msg, lo)
+            set_step_progress(lambda t: say(f"{msg} {min(100, int(100 * t / total))} %",
+                                            lo + (hi - lo) * min(1.0, t / total)))
+
+        say("Stille wird gesucht …", 0.3)
         bounds = silence_bounds(work_input) if s.trim_silence else None
+        step("Messung (Durchgang 1) …", 0.35, 0.6)
         chain = build_chain(s, bounds)
         proc = _run([ff, "-hide_banner", "-nostats", "-i", work_input,
                      "-filter_complex", chain + ";[pre]" + _loudnorm(s, None) + "[out]",
                      "-map", "[out]", "-f", "null", "-"])
         measured = _parse_loudnorm(proc.stderr.decode(errors="replace"))
 
-        say("Mastering (Durchgang 2) …", 0.6)
+        step("Mastering (Durchgang 2) …", 0.6, 0.85)
         master_wav = os.path.join(tmpdir, "master.wav")
         _run([ff, "-hide_banner", "-nostats", "-y", "-i", work_input,
               "-filter_complex", chain + ";[pre]" + _loudnorm(s, measured)
@@ -373,6 +421,7 @@ def master_file(
               + f",aresample={s.sample_rate}[out]",
               "-map", "[out]", "-c:a", "pcm_f32le", master_wav])
 
+        set_step_progress(None)
         fade = None
         if s.fade_out > 0:
             length = duration(master_wav)
@@ -381,7 +430,7 @@ def master_file(
 
         outputs = output_paths(src, out_dir, s.formats)
         for i, (fmt, dest) in enumerate(outputs.items()):
-            say(f"Export {fmt.upper()} …", 0.8 + 0.2 * i / max(1, len(outputs)))
+            say(f"Export {fmt.upper()} …", 0.85 + 0.15 * i / max(1, len(outputs)))
             # Titel/Interpret usw. aus der Originaldatei übernehmen, Cover weglassen
             _run([ff, "-hide_banner", "-nostats", "-y", "-i", master_wav, "-i", src,
                   "-map", "0:a", "-map_metadata", "1", *_filters(fade, FORMAT_FILTER.get(fmt)),
@@ -389,6 +438,7 @@ def master_file(
         say("Fertig", 1.0)
         return outputs
     finally:
+        set_step_progress(None)
         shutil.rmtree(tmpdir, ignore_errors=True)
 
 
