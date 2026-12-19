@@ -71,6 +71,8 @@ Optional zusätzlich: eine **gemasterte Instrumental-Version** (`<Song>_instrume
 
 Danach wird neu gemischt und die normale Mastering-Kette läuft über den neuen Mix. Dauer: etwa 1–2 Minuten pro Song (CPU).
 
+**Trennqualität**: „schnell“ (Modell `htdemucs`) oder „hoch“ (`htdemucs_ft`, vier feinjustierte Modelle, sauberer getrennter Gesang, etwa viermal so lange).
+
 ## Ordner überwachen
 
 Schalter „Ordner überwachen“ einschalten (Standard: Downloads). Jeder neue Song, der dort landet, wird automatisch gemastert und in den Unterordner `klangschmiede` gelegt. Schon vorhandene Dateien werden nicht angefasst. Mit „Jeden Song automatisch einstellen“ bekommt jeder Song seine eigene Empfehlung.

@@ -20,6 +20,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--profi", action="store_true", help="Profi-Modus: Stem-Trennung (Demucs nötig)")
     p.add_argument("--instrumental", action="store_true", help="Zusätzlich Instrumental-Version (mit --profi)")
     p.add_argument("--spuren", action="store_true", help="Spuren als WAV speichern (mit --profi)")
+    p.add_argument("--trennqualitaet", choices=["schnell", "hoch"], default="schnell",
+                   help="Profi-Modus: hoch = htdemucs_ft (sauberer, ca. 4x länger)")
     p.add_argument("--profi-installieren", action="store_true", help="Demucs für den Profi-Modus installieren")
     p.add_argument("--preset", default="Streaming (−14 LUFS)",
                    help="Preset-Name oder: streaming, laut, dynamisch")
@@ -44,7 +46,7 @@ def main(argv: list[str] | None = None) -> int:
         p.error(f"Unbekanntes Preset: {a.preset}")
     settings = replace(PRESETS[name], formats=tuple(f.strip() for f in a.formate.split(",") if f.strip()),
                        reference=a.referenz, stems=a.profi, instrumental=a.instrumental,
-                       export_stems=a.spuren)
+                       export_stems=a.spuren, stem_quality=a.trennqualitaet)
 
     if a.ueberwachen:
         return watch(a.ueberwachen, settings, a.auto)

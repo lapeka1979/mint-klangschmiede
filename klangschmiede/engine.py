@@ -49,6 +49,7 @@ class Settings:
     vocal_gain: float = 0.0        # Gesang lauter/leiser in dB (−3 … +3)
     punch: float = 0.5             # Drum-Punch 0..1
     vocal_clean: float = 0.5       # Gesang säubern (Rauschen/Artefakte) 0..1
+    stem_quality: str = "schnell"  # "schnell" (htdemucs) oder "hoch" (htdemucs_ft, ~4x Zeit)
     instrumental: bool = False     # zusätzlich gemasterte Instrumental-Version
     export_stems: bool = False     # rohe Spuren zusätzlich als WAV speichern
     trim_silence: bool = True      # Stille am Anfang/Ende entfernen
@@ -423,7 +424,8 @@ def master_file(
         if s.stems:
             from . import stems as stem_mod
             outer = say
-            stem_files = stem_mod.separate(work_input, tmpdir, lambda m, f: outer(m, 0.02 + 0.43 * f))
+            stem_files = stem_mod.separate(work_input, tmpdir, lambda m, f: outer(m, 0.02 + 0.43 * f),
+                                           s.stem_quality)
             if s.export_stems:
                 outer("Spuren werden gespeichert …", 0.45)
                 stem_mod.export_stems(stem_files, Path(out_dir) / f"{out_stem or Path(src).stem}_spuren")

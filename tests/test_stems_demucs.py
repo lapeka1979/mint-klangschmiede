@@ -35,6 +35,14 @@ class DemucsTest(unittest.TestCase):
             fr = [f for _, f in seen]
             self.assertEqual(fr, sorted(fr))
             print("Profi-Modus:", r.text())
+            # hohe Qualität (htdemucs_ft, vier Modelle): Fortschritt muss trotzdem nur vorwärts laufen
+            seen = []
+            hq = replace(s, stem_quality="hoch", instrumental=False, export_stems=False)
+            out = master_file(str(song), str(Path(d) / "hq"), hq, lambda m, f: seen.append((m, f)))
+            fr = [f for _, f in seen]
+            self.assertEqual(fr, sorted(fr))
+            self.assertTrue(any("Stem-Trennung 7" in m or "Stem-Trennung 8" in m for m, _ in seen))
+            print("Profi-Modus hoch:", analyze(str(out["wav"])).text())
 
 
 if __name__ == "__main__":

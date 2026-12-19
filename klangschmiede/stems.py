@@ -22,6 +22,10 @@ from .engine import Cancelled, EngineError, _cancelled, _run, ffmpeg_bin
 DATA = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "mint-klangschmiede"
 VENV = Path(os.environ.get("KLANGSCHMIEDE_STEMS_VENV") or DATA / "stems-venv")
 MODEL = "htdemucs"
+MODELS = {
+    "schnell": "htdemucs",      # 1 Modell
+    "hoch": "htdemucs_ft",      # 4 feinjustierte Modelle (je Spur eins), saubererer Gesang, ~4x Zeit
+}
 STEMS = ("vocals", "drums", "bass", "other")
 TORCH_INDEX = "https://download.pytorch.org/whl/cpu"
 
@@ -112,7 +116,8 @@ def uninstall() -> None:
     shutil.rmtree(VENV, ignore_errors=True)
 
 
-def separate(src: str, workdir: str, progress: Progress | None = None) -> dict[str, Path]:
+def separate(src: str, workdir: str, progress: Progress | None = None,
+             quality: str = "schnell") -> dict[str, Path]:
     """Trennt einen Song in Gesang, Drums, Bass und Rest (WAV, 32 Bit float)."""
     say = progress or (lambda m, f: None)
     if not is_installed():
@@ -123,20 +128,24 @@ def separate(src: str, workdir: str, progress: Progress | None = None) -> dict[s
           "-c:a", "pcm_f32le", wav])
     out_root = os.path.join(workdir, "stems")
     say("Stem-Trennung 0 %", 0.0)
-    last = [0.0]
+    model = MODELS.get(quality, MODEL)
+    passes = 4 if model == "htdemucs_ft" else 1  # htdemucs_ft zeigt 4 Fortschrittsbalken
+    state = {"pass": 0, "last": -1}
 
     def line(text):
         m = re.search(r"(\d+)%\|", text)
         if m:
-            frac = int(m.group(1)) / 100
-            if frac >= last[0]:
-                last[0] = frac
-                say(f"Stem-Trennung {int(frac * 100)} %", frac)
+            pct = int(m.group(1))
+            if pct < state["last"]:      # neuer Balken = nächstes Teilmodell
+                state["pass"] = min(passes - 1, state["pass"] + 1)
+            state["last"] = pct
+            frac = (state["pass"] + pct / 100) / passes
+            say(f"Stem-Trennung {int(frac * 100)} %", frac)
 
-    env_cmd = [str(venv_python()), "-m", "demucs", "-n", MODEL, "--float32",
+    env_cmd = [str(venv_python()), "-m", "demucs", "-n", model, "--float32",
                "-j", str(max(1, min(4, (os.cpu_count() or 2) // 2))), "-o", out_root, wav]
     code = _stream(env_cmd, line, timeout=3600)
-    folder = Path(out_root) / MODEL / Path(wav).stem
+    folder = Path(out_root) / model / Path(wav).stem
     result = {name: folder / f"{name}.wav" for name in STEMS}
     if code != 0 or not all(p.exists() for p in result.values()):
         raise EngineError("Stem-Trennung fehlgeschlagen.")

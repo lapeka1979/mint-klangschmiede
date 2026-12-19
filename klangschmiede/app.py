@@ -189,6 +189,12 @@ class Window(Gtk.ApplicationWindow):
         self.vocal_clean.set_tooltip_text("Mindert leises Rauschen und digitales Flirren nur in der Stimme")
         grid3.attach(Gtk.Label(label="Gesang säubern:", xalign=0), 0, 2, 1, 1)
         grid3.attach(self.vocal_clean, 1, 2, 1, 1)
+        self.stem_quality = Gtk.DropDown.new_from_strings(["schnell", "hoch (ca. 4× länger)"])
+        self.stem_quality.set_tooltip_text("„hoch“ nutzt vier feinjustierte Modelle – sauberer getrennter "
+                                           "Gesang, dauert aber etwa viermal so lange")
+        self.stem_quality.set_halign(Gtk.Align.START)
+        grid3.attach(Gtk.Label(label="Trennqualität:", xalign=0), 0, 4, 1, 1)
+        grid3.attach(self.stem_quality, 1, 4, 1, 1)
         extras = Gtk.Box(spacing=12)
         self.cb_instrumental = Gtk.CheckButton(label="Instrumental-Version zusätzlich")
         self.cb_instrumental.set_tooltip_text("Gemasterte Fassung ohne Gesang, z. B. als Hintergrundmusik")
@@ -405,6 +411,7 @@ class Window(Gtk.ApplicationWindow):
             vocal_gain=self.vocal_gain.get_value(),
             punch=self.punch.get_value() / 100,
             vocal_clean=self.vocal_clean.get_value() / 100,
+            stem_quality="hoch" if self.stem_quality.get_selected() == 1 else "schnell",
             instrumental=self.cb_instrumental.get_active(),
             export_stems=self.cb_export_stems.get_active(),
             trim_silence=self.cb_trim.get_active(),
@@ -827,6 +834,8 @@ class Window(Gtk.ApplicationWindow):
                 w.set_active(bool(data[key]))
             else:
                 w.set_value(float(data[key]))
+        if data.get("stem_quality") in (0, 1):
+            self.stem_quality.set_selected(data["stem_quality"])
         names = list(PRESETS)
         if data.get("preset") in names:
             self.preset.set_selected(names.index(data["preset"]))
@@ -843,6 +852,7 @@ class Window(Gtk.ApplicationWindow):
     def save_settings(self) -> None:
         data = {k: (w.get_active() if isinstance(w, Gtk.CheckButton) else w.get_value())
                 for k, w in self._widgets().items()}
+        data.update(stem_quality=self.stem_quality.get_selected())
         data.update(preset=self.preset_name(), reference=self.reference, out_dir=self.out_dir,
                     watch_folder=self.watch_folder)
         try:
