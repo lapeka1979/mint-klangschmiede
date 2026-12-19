@@ -117,6 +117,14 @@ def check(win, n):
         if win.curves is None:
             print("Frequenzkurve fehlt")
             result["ok"] = False
+        from klangschmiede.blind import prepare
+        session = prepare(win.preview, shuffle=lambda names: names.reverse())
+        win._show_blind(session, win.preview)
+        assert win.blind_window is not None
+        assert all("Variante" in b.get_label() for b in win.blind_window.buttons)
+        assert not win.blind_window.vote_button.get_sensitive()
+        win.blind_window.close()
+        assert win.blind_window is None
         win.adaptive_max.set_value(10)
         win.on_adaptive_preview(None)
         GLib.timeout_add(500, check_adaptive, win, 0)

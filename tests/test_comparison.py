@@ -40,6 +40,10 @@ class ComparisonTest(unittest.TestCase):
             self.assertEqual(list(comparison.clips), [ORIGINAL, "Unverändert", "Dynamisch"])
             levels = [analyze(str(path)).lufs for path in comparison.clips.values()]
             self.assertLess(max(levels)-min(levels), 0.3)
+            from klangschmiede.blind import prepare
+            blind = prepare(comparison, shuffle=lambda names: names.reverse())
+            self.assertEqual(blind.names[0], "Dynamisch")
+            self.assertLessEqual(max(blind.levels)-min(blind.levels), 0.3)
             self.assertTrue(all(g <= 0 for g in comparison.gains.values()))
             x = decode(str(comparison.original), 44100)
             y = decode(str(comparison.clips["Dynamisch"]), 44100)

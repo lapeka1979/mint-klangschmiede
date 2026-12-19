@@ -1,0 +1,153 @@
+"""Blindhörvergleich und lokale, vorsichtig ausgewertete Hörpräferenzen."""
+from __future__ import annotations
+
+from contextlib import closing
+import hashlib
+import math
+import os
+import random
+import sqlite3
+from collections import Counter
+from dataclasses import dataclass
+from pathlib import Path
+
+from .comparison import Comparison, ORIGINAL, source_identity
+from .engine import EngineError, analyze
+
+LEVEL_TOLERANCE = 0.3  # LU, tatsächlich gemessene Ausschnittslautheit
+MIN_SONGS = 3
+
+
+@dataclass
+class BlindSession:
+    names: tuple[str, ...]       # zufällige Zuordnung, erst nach Abstimmung offenlegen
+    levels: tuple[float, ...]
+    strengths: dict[str, int] | None = None
+    song_hash: str | None = None
+    format: str = "wav"
+    voted: bool = False
+    winner: str | None = None
+
+    def reveal(self, choice: int | None) -> str | None:
+        if self.voted:
+            raise ValueError("Bereits abgestimmt.")
+        if choice is not None and not 0 <= choice < len(self.names):
+            raise ValueError("Ungültige Variante.")
+        self.voted = True
+        self.winner = None if choice is None else self.names[choice]
+        return self.winner
+
+
+def fingerprint(path: str) -> str:
+    """Nur den Hash speichern, keine Dateinamen oder Audioinhalte."""
+    digest = hashlib.sha256()
+    with open(path, "rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def prepare(comparison: Comparison, adaptive=None, shuffle=None) -> BlindSession:
+    if not comparison.matched:
+        raise EngineError("Für den Blindtest zuerst „Gleich laut vergleichen“ aktivieren und neu rendern.")
+    if comparison.seconds < 1:
+        raise EngineError("Der Ausschnitt ist für den Blindtest zu kurz.")
+    strengths = None
+    if adaptive is not None:
+        # Format-Referenz und reiner Gain sind keine eigenen EQ-Stufen;
+        # sie würden die Wahl zugunsten mehrfach vorhandener Originale verzerren.
+        strengths = {ORIGINAL: 0, **{c.name: c.intensity for c in adaptive.candidates
+                                     if c.intensity > 0}}
+        names = list(strengths)
+    else:
+        names = [ORIGINAL, *comparison.exports]
+    if len(names) < 2:
+        raise EngineError("Keine unterschiedliche EQ-Stufe vorhanden. Das Original bleibt der Vorschlag.")
+    (shuffle or random.SystemRandom().shuffle)(names)
+    levels = tuple(analyze(str(comparison.clips[n])).lufs for n in names)
+    if (any(not math.isfinite(v) or v <= -70 for v in levels)
+            or max(levels) - min(levels) > LEVEL_TOLERANCE + 1e-8):
+        raise EngineError("Blindtest nicht möglich: Ausschnitte sind nicht innerhalb von 0,3 LU angeglichen.")
+    source_hash = None
+    if strengths is not None:
+        try:
+            if comparison.source_identity == source_identity(comparison.source):
+                digest = fingerprint(comparison.source)
+                if comparison.source_identity == source_identity(comparison.source):
+                    source_hash = digest
+        except OSError:
+            pass  # Anhören bleibt möglich; keine personenbezogene Zuordnung speichern.
+    return BlindSession(tuple(names), levels, strengths, source_hash, comparison.format)
+
+
+class PreferenceStore:
+    """Pro Dateihash und Zielformat höchstens ein Vote; neueste Wahl zählt."""
+    def __init__(self, path: Path):
+        self.path = Path(path)
+
+    def _open(self):
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        conn = sqlite3.connect(self.path, timeout=3)
+        try:
+            os.chmod(self.path, 0o600)
+            conn.execute("PRAGMA secure_delete=ON")
+            conn.execute("""CREATE TABLE IF NOT EXISTS votes (
+                song_hash TEXT NOT NULL, format TEXT NOT NULL, strength INTEGER,
+                PRIMARY KEY(song_hash, format))""")
+        except BaseException:
+            conn.close()
+            raise
+        return conn
+
+    def record(self, session: BlindSession, winner: str | None):
+        if not session.voted or session.strengths is None or session.song_hash is None:
+            return False
+        if winner != session.winner:
+            raise ValueError("Bewertung stimmt nicht mit aufgedeckter Wahl überein.")
+        strength = None if winner is None else session.strengths[winner]
+        with closing(self._open()) as conn, conn:
+            conn.execute("INSERT OR REPLACE INTO votes VALUES (?, ?, ?)",
+                         (session.song_hash, session.format, strength))
+        return True
+
+    def counts(self, fmt: str) -> Counter:
+        if not self.path.exists():
+            return Counter()
+        with closing(self._open()) as conn:
+            return Counter(dict(conn.execute(
+                "SELECT strength, count(*) FROM votes WHERE format=? GROUP BY strength", (fmt,))))
+
+    def clear(self):
+        if self.path.exists():
+            with closing(self._open()) as conn, conn:
+                conn.execute("DELETE FROM votes")
+
+    def summary(self, fmt: str, adaptive=None) -> str:
+        counts = self.counts(fmt)
+        n = sum(counts.values())
+        if not n:
+            return f"Noch keine adaptiven Blindbewertungen für {fmt.upper()}."
+        parts = [f"{n} verschiedene Ausgangsdateien ({fmt.upper()}):",
+                 f"Original {counts[0]}, bearbeitet {sum(v for k, v in counts.items() if k not in (0, None))}, "
+                 f"keine Präferenz {counts[None]}."]
+        if n < MIN_SONGS:
+            parts.append("Noch keine persönliche Empfehlung (mindestens 3 verschiedene Dateien).")
+        else:
+            # Unentschiedene zählen zum Nenner. Keine Empfehlung aus einer
+            # relativen Mehrheit, keine Warnungen überstimmen.
+            winners = [k for k, v in counts.items() if k is not None and v * 3 >= n * 2]
+            if winners == [0]:
+                parts.append("Persönlicher Hörhinweis: Original bevorzugt erneut gegenhören.")
+            elif len(winners) == 1:
+                p = winners[0]
+                if adaptive is None:
+                    parts.append(f"{p} % wurde in mindestens zwei Dritteln der Tests gewählt.")
+                elif any(c.intensity == p and c.status == "Messbar wirksamer Hörkandidat"
+                       for c in adaptive.candidates):
+                    parts.append(f"Persönlicher Hörhinweis: {p} % häufiger gewählt, hier messbar unauffällig. Erneut hören.")
+                else:
+                    parts.append("Häufig gewählte Stärke ist hier nicht als schonender Kandidat bestätigt.")
+            else:
+                parts.append("Keine eindeutige übertragbare Stärke.")
+        parts.append("Keine automatische Änderung oder Qualitätsgarantie.")
+        return " ".join(parts)

@@ -1,5 +1,12 @@
 # Änderungsprotokoll
 
+## 2.4.0 – Blindhörvergleich und lokale Hörpräferenzen
+
+- Zufallssortierte anonyme Varianten; unabhängige Nachmessung der Wiedergabepegel (max. 0,3 LU Differenz).
+- Anhören aller Varianten vor der Abstimmung; Auflösung und Favorit zum Vorhören, kein automatischer Export.
+- Adaptive Hörbewertungen lokal, pro Dateihash und Zielformat nur eine aktuelle Wahl; unentschiedene Stimmen möglich.
+- Vorsichtige persönliche Hörhinweise ab drei Dateien, ohne Warnungen zu überstimmen; Bewertungen löschbar.
+
 ## 2.3.0 – Adaptiver Mastering-Assistent
 
 - Eigener Hörvergleich mit 0 % Format-Referenz, optionalem reinem Pegelschutz und gezielten sanften Korrekturen bis max. 50 %.

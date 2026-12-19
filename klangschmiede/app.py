@@ -20,6 +20,7 @@ from . import __version__  # noqa: E402
 from .engine import (AUDIO_EXT, PRESETS, ORIGINAL_PRESET, Cancelled, EngineError, album_targets, analyze,  # noqa: E402
                      master_file, resolve_song_settings, set_cancel_event)
 from .comparison import ORIGINAL, render_comparison, save_variant  # noqa: E402
+from .blind import PreferenceStore  # noqa: E402
 
 APP_ID = "de.lapeka.Klangschmiede"
 CONFIG = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"),
@@ -39,6 +40,9 @@ class Window(Gtk.ApplicationWindow):
         self.status_labels: dict[str, Gtk.Label] = {}
         self.last_out_dir: str | None = None
         self.preview = None
+        self.adaptive_result = None
+        self.blind_window = None
+        self.preferences = PreferenceStore(Path(CONFIG).with_name("hoerpraeferenzen.sqlite3"))
         self.players: dict[str, Gtk.MediaFile] = {}
         self.curves = None
         self.comparison_curves = {}
@@ -267,6 +271,18 @@ class Window(Gtk.ApplicationWindow):
         self.adaptive_expander.set_child(self.adaptive_details)
         self.adaptive_expander.set_visible(False)
         root.append(self.adaptive_expander)
+        blind_row = Gtk.Box(spacing=6)
+        self.blind_button = Gtk.Button(label="Blindhörvergleich")
+        self.blind_button.set_sensitive(False)
+        self.blind_button.connect("clicked", self.on_blind)
+        blind_row.append(self.blind_button)
+        self.preferences_button = Gtk.Button(label="Hörpräferenzen …")
+        self.preferences_button.connect("clicked", self.on_preferences)
+        blind_row.append(self.preferences_button)
+        root.append(blind_row)
+        self.preference_hint = Gtk.Label(xalign=0, wrap=True)
+        self.preference_hint.set_visible(False)
+        root.append(self.preference_hint)
         choose_row = Gtk.Box(spacing=6)
         choose_row.append(Gtk.Label(label="B:"))
         self.compare_select = Gtk.DropDown.new_from_strings([])
@@ -800,6 +816,7 @@ class Window(Gtk.ApplicationWindow):
         if self.preview:
             self.preview.cleanup()
         self.preview = comparison
+        self.adaptive_result = adaptive
         self.comparison_curves = curves
         self.variant_names = list(comparison.exports)
         self.compare_select.set_model(Gtk.StringList.new(self.variant_names))
@@ -820,6 +837,8 @@ class Window(Gtk.ApplicationWindow):
                   self.compare_select, self.save_variant_button, self.adaptive_build):
             w.set_sensitive(True)
         self._update_comparison()
+        self._refresh_preferences()
+        self.blind_button.set_sensitive(comparison.matched)
 
     def _selected_variant(self):
         index = self.compare_select.get_selected()
@@ -904,6 +923,103 @@ class Window(Gtk.ApplicationWindow):
         dialog.set_child(content)
         dialog.present()
 
+    def _refresh_preferences(self):
+        self.preference_hint.set_visible(self.adaptive_result is not None)
+        if self.adaptive_result is not None:
+            try:
+                self.preference_hint.set_text(self.preferences.summary(self.preview.format, self.adaptive_result))
+            except Exception as e:
+                self.preference_hint.set_text(f"Hörpräferenzen nicht lesbar: {e}")
+
+    def on_preferences(self, _button):
+        if self.busy or self.blind_window:
+            return
+        dialog = Gtk.Window(title="Lokale Hörpräferenzen", transient_for=self, modal=True)
+        dialog.set_default_size(540, 300)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, margin_top=16,
+                      margin_bottom=16, margin_start=16, margin_end=16)
+        dialog.set_child(box)
+        info = Gtk.Label(xalign=0, wrap=True, selectable=True)
+        box.append(info)
+        def refresh():
+            try:
+                info.set_text("Nur adaptive Blindbewertungen werden lokal gespeichert. "
+                              "Keine Audiodateien oder Dateinamen.\n\n" +
+                              "\n\n".join(self.preferences.summary(fmt) for fmt in ("wav", "wav16", "flac", "mp3")))
+            except Exception as e:
+                info.set_text(f"Hörpräferenzen nicht lesbar: {e}")
+        refresh()
+        confirm = Gtk.CheckButton(label="Alle gespeicherten Hörbewertungen löschen")
+        box.append(confirm)
+        remove = Gtk.Button(label="Bewertungen löschen", sensitive=False)
+        confirm.connect("toggled", lambda cb: remove.set_sensitive(cb.get_active()))
+        def clear(*_):
+            if confirm.get_active():
+                try:
+                    self.preferences.clear()
+                    confirm.set_active(False)
+                    refresh()
+                    self._refresh_preferences()
+                except Exception as e:
+                    info.set_text(f"Löschen fehlgeschlagen: {e}")
+        remove.connect("clicked", clear)
+        box.append(remove)
+        done = Gtk.Button(label="Schließen")
+        done.connect("clicked", lambda *_: dialog.close())
+        box.append(done)
+        dialog.present()
+
+    def on_blind(self, _button):
+        if self.busy or self.blind_window or not self.preview or not self.players:
+            return
+        if not self.preview.matched:
+            self.write("Für den Blindtest gleich laut vergleichen und Vorschau neu erstellen.")
+            return
+        for media in self.players.values():
+            media.pause()
+        self.play.set_icon_name("media-playback-start-symbolic")
+        self._run_background(self._blind_worker, self.preview, self.adaptive_result)
+
+    def _blind_worker(self, comparison, adaptive):
+        from .blind import prepare
+        session = None
+        try:
+            self._ui(self.progress.set_text, "Blindtest: Wiedergabepegel überprüfen …")
+            session = prepare(comparison, adaptive)
+        except Cancelled:
+            self._ui(self.write, "Blindtest abgebrochen.")
+        except (EngineError, OSError, ValueError, MemoryError) as e:
+            self._ui(self.write, f"Blindtest: {e}")
+        finally:
+            self._ui(self._finish, "Bereit")
+        if session is not None and not self.cancel_event.is_set():
+            self._ui(self._show_blind, session, comparison)
+
+    def _show_blind(self, session, comparison):
+        if self.closing or self.preview is not comparison or self.busy:
+            return
+        from .blind_ui import BlindWindow
+        self.blind_window = BlindWindow(self, session, comparison, self._blind_vote, self._blind_closed)
+        self.blind_window.present()
+
+    def _blind_vote(self, session, winner):
+        try:
+            saved = self.preferences.record(session, winner)
+            message = ("Bewertung lokal gespeichert." if saved else
+                       "Keine adaptive Bewertung gespeichert (normaler Vergleich oder fehlende Quelldatei).")
+        except Exception as e:
+            message = f"Bewertung konnte nicht gespeichert werden: {e}"
+        if winner == ORIGINAL:
+            self.btn_a.set_active(True)
+        elif winner in self.variant_names:
+            self.compare_select.set_selected(self.variant_names.index(winner))
+            self.btn_b.set_active(True)
+        self._refresh_preferences()
+        return message + " Keine Datei automatisch exportiert."
+
+    def _blind_closed(self):
+        self.blind_window = None
+
     def on_variant_selected(self, *_args):
         if not self.players:
             return
@@ -956,7 +1072,7 @@ class Window(Gtk.ApplicationWindow):
         self._switch_player()
 
     def on_key(self, _ctrl, keyval, _code, _state) -> bool:
-        if not self.players:
+        if self.blind_window or not self.players:
             return False
         if keyval == Gdk.KEY_space:
             self.on_play(None)
@@ -1090,7 +1206,7 @@ class Window(Gtk.ApplicationWindow):
         if self.watcher is None:
             return False  # Timer beenden
         self.watch_queue += [f for f in self.watcher.poll() if f not in self.watch_queue]
-        if self.watch_queue and not self.busy:
+        if self.watch_queue and not self.busy and not self.blind_window:
             files, self.watch_queue = self.watch_queue, []
             self.write("Neue Songs gefunden: " + ", ".join(Path(f).name for f in files))
             settings = self.current_settings()
@@ -1166,6 +1282,8 @@ class Window(Gtk.ApplicationWindow):
         self.closing = True
         self.cancel_event.set()
         self.save_settings()
+        if self.blind_window:
+            self.blind_window.close()
         self._stop_players()
         if self.preview:
             self.preview.cleanup()
@@ -1181,6 +1299,8 @@ class Window(Gtk.ApplicationWindow):
         self.external_quality_button.set_sensitive(False)
         self.pv_build.set_sensitive(False)
         self.save_variant_button.set_sensitive(False)
+        self.blind_button.set_sensitive(False)
+        self.preferences_button.set_sensitive(False)
         self.cancel.set_sensitive(True)
 
         def runner():
@@ -1204,6 +1324,8 @@ class Window(Gtk.ApplicationWindow):
         self.adaptive_build.set_sensitive(True)
         self.external_quality_button.set_sensitive(True)
         self.save_variant_button.set_sensitive(bool(self.players))
+        self.blind_button.set_sensitive(bool(self.players and self.preview and self.preview.matched))
+        self.preferences_button.set_sensitive(True)
         self.progress.set_text(text)
 
     def _analyze_worker(self, files) -> None:

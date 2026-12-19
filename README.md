@@ -130,6 +130,33 @@ CLI (expliziter Variantenexport in den Unterordner `vergleich`):
 mint-klangschmiede --cli song.wav --adaptiv --adaptiv-max 35 --formate wav
 ```
 
+## Version 2.4 – Blindhörvergleich und Hörpräferenzen
+
+Nach einer lautheitsangepassten Vorschau **Blindhörvergleich** öffnen.
+Die Software misst die fertigen Wiedergabeausschnitte erneut; bei Stille,
+fehlender Angleichung oder mehr als 0,3 LU Unterschied wird der Test abgelehnt.
+Anonyme, zufällig sortierte Varianten spielen denselben Abschnitt ab.
+Erst nach dem Anhören aller Varianten kann man abstimmen oder „Keine Präferenz“
+wählen. Die Auflösung zeigt die Namen; der Favorit wird zum regulären Vorhören
+ausgewählt, aber nicht automatisch exportiert.
+
+Beim adaptiven Assistenten stehen nur Original und tatsächliche EQ-Stufen zur
+Wahl: 0-%-Formatreferenz und reiner Pegelschutz würden als zusätzliche
+Original-ähnliche Kandidaten die Auswahl verzerren. Ohne EQ-Stufe gibt es
+keinen adaptiven Blindtest. Im gewöhnlichen Vergleich bleiben alle Varianten
+hörbar, dessen heterogene Einstellungen werden nicht als EQ-Präferenz gelernt.
+
+Adaptive Bewertungen werden lokal in einer SQLite-Datei neben den Einstellungen
+gespeichert (SHA-256 der Ausgangsdatei, Zielformat, bevorzugte Stärke oder keine
+Präferenz). Wiederholung derselben Dateiversion und desselben Formats ersetzt
+die vorherige Wahl. Anders kodierte Dateien können als verschiedene Quellen
+zählen. Erst ab drei verschiedenen Dateien pro Format und mindestens zwei
+Dritteln gleichlautender Entscheidungen erscheint ein persönlicher Hörhinweis.
+Eine bevorzugte EQ-Stärke wird nur bei einem aktuell messbar geeigneten
+Kandidaten empfohlen. Die Messregeln bleiben unverändert; keine automatische
+Klangänderung oder Modelltraining. Unter **Hörpräferenzen** lassen sich die
+Bewertungen ansehen und nach Bestätigung löschen.
+
 ## Was es macht
 
 0. **Automatisch einstellen**: analysiert den markierten Song (Frequenzbalance, Bass-Stereo, Dynamik), setzt Häkchen und Regler passend und erklärt im Protokoll, warum. Beim Stapelbetrieb kann jeder Song seine eigene Empfehlung bekommen („Jeden Song automatisch einstellen“).

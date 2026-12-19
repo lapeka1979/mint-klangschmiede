@@ -34,6 +34,7 @@ class Comparison:
     report_errors: dict[str, str] = field(default_factory=dict)
     full_reports: dict[str, QualityReport] = field(default_factory=dict)
     full_report_errors: dict[str, str] = field(default_factory=dict)
+    source_identity: tuple[int, int, int, int] | None = None
 
     @property
     def original(self) -> Path:
@@ -45,6 +46,11 @@ class Comparison:
 
     def cleanup(self) -> None:
         shutil.rmtree(self.folder, ignore_errors=True)
+
+
+def source_identity(path: str) -> tuple[int, int, int, int]:
+    stat = os.stat(path)
+    return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns
 
 
 def render_comparison(src: str, variants: dict[str, Settings], start_fraction: float = 0.4,
@@ -62,6 +68,7 @@ def render_comparison(src: str, variants: dict[str, Settings], start_fraction: f
     folder = tempfile.mkdtemp(prefix="klangschmiede-vergleich-")
     root = Path(folder)
     try:
+        identity = source_identity(src)
         exports, offsets = {}, {}
         full = {ORIGINAL: analyze(src)}
         original_duration = duration(src)
@@ -159,7 +166,7 @@ def render_comparison(src: str, variants: dict[str, Settings], start_fraction: f
                     clips[name] = adjusted
         say("Vergleich bereit", 1.0)
         return Comparison(src, clips, exports, analyses, full, gains, matched,
-                          fmt, start, length, folder, reports, report_errors, full_reports, full_errors)
+                          fmt, start, length, folder, reports, report_errors, full_reports, full_errors, identity)
     except BaseException:
         shutil.rmtree(folder, ignore_errors=True)
         raise
