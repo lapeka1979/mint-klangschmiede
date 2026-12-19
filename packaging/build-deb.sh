@@ -25,7 +25,8 @@ Version: $VERSION
 Section: sound
 Priority: optional
 Architecture: all
-Depends: python3 (>= 3.10), python3-gi, gir1.2-gtk-4.0, ffmpeg, python3-numpy, python3-scipy
+Depends: python3 (>= 3.10), python3-gi, gir1.2-gtk-4.0, ffmpeg, python3-numpy, python3-scipy, libgtk-4-media-gstreamer
+Recommends: gstreamer1.0-plugins-good
 Maintainer: lapeka1979 <noreply@github.com>
 Homepage: https://github.com/lapeka1979/mint-klangschmiede
 Description: Mastering für Suno-Songs

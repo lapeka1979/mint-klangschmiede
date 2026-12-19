@@ -13,7 +13,7 @@ gi.require_version("Gdk", "4.0")
 from gi.repository import Gdk, Gio, GLib, Gtk  # noqa: E402
 
 from . import __version__  # noqa: E402
-from .engine import AUDIO_EXT, PRESETS, EngineError, analyze, master_file  # noqa: E402
+from .engine import AUDIO_EXT, PRESETS, EngineError, analyze, master_file, render_preview  # noqa: E402
 
 APP_ID = "de.lapeka.Klangschmiede"
 REF_PRESET = "Referenzsong angleichen"
@@ -27,6 +27,9 @@ class Window(Gtk.ApplicationWindow):
         self.reference: str | None = None
         self.out_dir: str | None = None
         self.busy = False
+        self.preview = None
+        self.players: dict[str, Gtk.MediaFile] = {}
+        self.connect("close-request", self.on_close)
 
         header = Gtk.HeaderBar()
         about = Gtk.Button(icon_name="help-about-symbolic", tooltip_text="Über")
@@ -36,7 +39,9 @@ class Window(Gtk.ApplicationWindow):
 
         root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12,
                        margin_top=12, margin_bottom=12, margin_start=12, margin_end=12)
-        self.set_child(root)
+        outer = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER)
+        outer.set_child(root)
+        self.set_child(outer)
 
         # --- Dateien -------------------------------------------------------
         root.append(self._heading("1. Songs (MP3, M4A, WAV …) – auch per Drag & Drop"))
@@ -105,8 +110,43 @@ class Window(Gtk.ApplicationWindow):
         grid2.attach(Gtk.Label(label="Stereobreite %:", xalign=0), 0, 1, 1, 1)
         grid2.attach(self.width, 1, 1, 1, 1)
 
+        # --- Vorhören ------------------------------------------------------
+        root.append(self._heading("4. Vorhören (A = Original, B = Master)"))
+        pv = Gtk.Box(spacing=6)
+        self.pv_build = Gtk.Button(label="Vorschau erstellen")
+        self.pv_build.set_tooltip_text("30-Sekunden-Ausschnitt des markierten Songs mit den aktuellen Einstellungen")
+        self.pv_build.connect("clicked", self.on_build_preview)
+        pv.append(self.pv_build)
+        self.btn_a = Gtk.ToggleButton(label="A  Original")
+        self.btn_b = Gtk.ToggleButton(label="B  Master", group=self.btn_a, active=True)
+        self.btn_a.connect("toggled", self.on_ab)
+        self.play = Gtk.Button(icon_name="media-playback-start-symbolic", tooltip_text="Abspielen / Pause")
+        self.play.connect("clicked", self.on_play)
+        for w in (self.btn_a, self.btn_b, self.play):
+            w.set_sensitive(False)
+            pv.append(w)
+        root.append(pv)
+        pv2 = Gtk.Box(spacing=12)
+        self.cb_level = Gtk.CheckButton(label="Gleich laut vergleichen", active=True)
+        self.cb_level.set_tooltip_text("Sonst klingt der Master nur deshalb besser, weil er lauter ist")
+        pv2.append(self.cb_level)
+        pv2.append(Gtk.Label(label="Ausschnitt ab:"))
+        self.pv_pos = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, 90, 5)
+        self.pv_pos.set_value(40)
+        self.pv_pos.set_hexpand(True)
+        self.pv_pos.set_format_value_func(lambda _s, v: f"{v:.0f} %")
+        pv2.append(self.pv_pos)
+        root.append(pv2)
+        self.pv_info = Gtk.Label(label="Tipp: Leertaste spielt ab, Taste A/B wechselt.", xalign=0, wrap=True)
+        self.pv_info.add_css_class("dim-label")
+        root.append(self.pv_info)
+        keys = Gtk.EventControllerKey()
+        keys.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+        keys.connect("key-pressed", self.on_key)
+        self.add_controller(keys)
+
         # --- Ausgabe -------------------------------------------------------
-        root.append(self._heading("4. Ausgabe"))
+        root.append(self._heading("5. Ausgabe"))
         out = Gtk.Box(spacing=12)
         self.cb_wav = Gtk.CheckButton(label="WAV 24 Bit", active=True)
         self.cb_flac = Gtk.CheckButton(label="FLAC")
@@ -263,6 +303,111 @@ class Window(Gtk.ApplicationWindow):
                         comments="Mastering für Suno-Songs: Pegel, Klang, Stereobild.",
                         website="https://github.com/lapeka1979/mint-klangschmiede",
                         license_type=Gtk.License.MIT_X11).present()
+
+    # -------------------------------------------------------------- vorhören
+    def _selected_file(self) -> str | None:
+        row = self.listbox.get_selected_row()
+        if row is not None:
+            return self.files[row.get_index()]
+        return self.files[0] if self.files else None
+
+    def _stop_players(self) -> None:
+        for m in self.players.values():
+            m.pause()
+        self.players = {}
+        self.play.set_icon_name("media-playback-start-symbolic")
+
+    def on_build_preview(self, _b) -> None:
+        src = self._selected_file()
+        if not src:
+            self.write("Bitte zuerst einen Song hinzufügen.")
+            return
+        if self.busy:
+            return
+        settings = self.current_settings()
+        if settings.reference is None and self.preset_name() == REF_PRESET:
+            self.write("Bitte einen Referenzsong wählen.")
+            return
+        self._stop_players()
+        for w in (self.btn_a, self.btn_b, self.play, self.pv_build):
+            w.set_sensitive(False)
+        self._run_background(self._preview_worker, src, settings,
+                             self.pv_pos.get_value() / 100, self.cb_level.get_active())
+
+    def _preview_worker(self, src, settings, start, level) -> None:
+        def progress(msg, frac):
+            self._ui(self.progress.set_fraction, frac)
+            self._ui(self.progress.set_text, f"Vorschau: {msg}")
+        try:
+            pv = render_preview(src, settings, start_fraction=start, level_match=level,
+                                progress=progress)
+            self._ui(self._preview_ready, pv, Path(src).name, level)
+        except EngineError as e:
+            self._ui(self.write, f"Vorschau fehlgeschlagen: {e}")
+            self._ui(self.pv_build.set_sensitive, True)
+        self._ui(self._finish, "Bereit")
+
+    def _preview_ready(self, pv, name, level) -> None:
+        if self.preview:
+            self.preview.cleanup()
+        self.preview = pv
+        self.players = {"A": Gtk.MediaFile.new_for_filename(str(pv.original)),
+                        "B": Gtk.MediaFile.new_for_filename(str(pv.master))}
+        for m in self.players.values():
+            m.set_loop(True)
+        for w in (self.btn_a, self.btn_b, self.play, self.pv_build):
+            w.set_sensitive(True)
+        hint = "  (zum Vergleich gleich laut abgespielt)" if level else ""
+        self.pv_info.set_text(f"{name}\nvorher:  {pv.before.text()}\n"
+                              f"nachher: {pv.after.text()}{hint}")
+
+    def _active(self) -> str:
+        return "A" if self.btn_a.get_active() else "B"
+
+    def on_play(self, _b) -> None:
+        m = self.players.get(self._active())
+        if not m:
+            return
+        if m.get_playing():
+            m.pause()
+            self.play.set_icon_name("media-playback-start-symbolic")
+        else:
+            m.play()
+            self.play.set_icon_name("media-playback-pause-symbolic")
+
+    def on_ab(self, _b) -> None:
+        """Wechselt A/B an derselben Stelle im Ausschnitt."""
+        if not self.players:
+            return
+        now = self._active()
+        target = self.players[now]
+        other = self.players["B" if now == "A" else "A"]
+        playing = other.get_playing()
+        ts = other.get_timestamp()
+        other.pause()
+        target.seek(ts)
+        if playing:
+            target.play()
+
+    def on_key(self, _ctrl, keyval, _code, _state) -> bool:
+        if not self.players:
+            return False
+        if keyval == Gdk.KEY_space:
+            self.on_play(None)
+            return True
+        if keyval in (Gdk.KEY_a, Gdk.KEY_A):
+            self.btn_a.set_active(True)
+            return True
+        if keyval in (Gdk.KEY_b, Gdk.KEY_B):
+            self.btn_b.set_active(True)
+            return True
+        return False
+
+    def on_close(self, *_args) -> bool:
+        self._stop_players()
+        if self.preview:
+            self.preview.cleanup()
+        return False
 
     # ------------------------------------------------------------- background
     def _run_background(self, func, *args) -> None:

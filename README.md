@@ -11,7 +11,8 @@ Mastering für Suno-Songs unter Linux Mint, wie Mixea bei DistroKid, nur lokal u
    - Bass unter 120 Hz in Mono
 2. **Kompression** (stufenlos) und **Stereobreite**
 3. **Lautheit nach EBU R128** in zwei Durchgängen und **True-Peak-Limiter**
-4. **Export** als WAV 24 Bit, FLAC und/oder MP3 320 kbps. Titel und Interpret werden übernommen.
+4. **Vorhören (A/B)**: 30-Sekunden-Ausschnitt mit den aktuellen Einstellungen. Original und Master lassen sich an derselben Stelle umschalten, auf Wunsch gleich laut, damit man den Klang vergleicht und nicht nur die Lautstärke. Leertaste spielt ab, Taste A/B wechselt.
+5. **Export** als WAV 24 Bit, FLAC und/oder MP3 320 kbps. Titel und Interpret werden übernommen.
 
 ### Presets
 

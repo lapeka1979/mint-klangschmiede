@@ -20,21 +20,15 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends ffmpeg python3-numpy python3-scipy \
-            python3-gi gir1.2-gtk-4.0 xvfb
+            python3-gi gir1.2-gtk-4.0 libgtk-4-media-gstreamer xvfb
 
       - name: Tests (Mastering-Kern)
         run: /usr/bin/python3 -m unittest discover -s tests -v
 
-      - name: Oberfläche startet
+      - name: Oberfläche + A/B-Vorschau
         run: |
-          timeout 8 xvfb-run -a /usr/bin/python3 -c "
-          import sys; sys.argv=['x']
-          from gi.repository import GLib
-          from klangschmiede.app import App
-          app = App()
-          GLib.timeout_add_seconds(3, app.quit)
-          sys.exit(app.run(None))
-          "
+          ffmpeg -loglevel error -f lavfi -i "sine=f=220:d=20" -ac 2 /tmp/gui.mp3
+          PYTHONPATH=. timeout 90 xvfb-run -a /usr/bin/python3 tests/gui_smoke.py /tmp/gui.mp3
 
       - name: .deb bauen
         run: |

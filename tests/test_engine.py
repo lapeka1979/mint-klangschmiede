@@ -58,5 +58,20 @@ class EngineTest(unittest.TestCase):
         self.assertLessEqual(analyze(str(outs["wav"])).true_peak, -0.7)
 
 
+    def test_vorschau(self):
+        from klangschmiede.engine import duration, render_preview
+        self.assertAlmostEqual(duration(str(self.song)), 12, delta=0.2)
+        pv = render_preview(str(self.song), PRESETS["Laut (−10 LUFS)"], seconds=5)
+        try:
+            self.assertAlmostEqual(duration(str(pv.master)), 5, delta=0.2)
+            # A und B spielen gleich laut, und das Original wird nicht übersteuert
+            a, b = analyze(str(pv.original)), analyze(str(pv.master))
+            self.assertAlmostEqual(a.lufs, b.lufs, delta=0.5)
+            self.assertLessEqual(a.true_peak, -0.7)
+        finally:
+            pv.cleanup()
+        self.assertFalse(Path(pv.folder).exists())
+
+
 if __name__ == "__main__":
     unittest.main()

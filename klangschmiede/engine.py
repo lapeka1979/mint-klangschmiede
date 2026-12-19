@@ -169,6 +169,83 @@ def output_paths(src: str, out_dir: str, formats: tuple[str, ...]) -> dict[str, 
     return {fmt: Path(out_dir) / (stem + FORMAT_ARGS[fmt][0]) for fmt in formats}
 
 
+def duration(path: str) -> float:
+    """Länge in Sekunden (über ffprobe)."""
+    exe = shutil.which("ffprobe")
+    if not exe:
+        raise EngineError("ffprobe wurde nicht gefunden (gehört zum Paket ffmpeg).")
+    proc = _run([exe, "-v", "error", "-show_entries", "format=duration",
+                 "-of", "default=nw=1:nk=1", path])
+    return _num(proc.stdout.decode().strip(), 0.0)
+
+
+@dataclass
+class Preview:
+    original: Path   # Ausschnitt Original (ggf. lautheitsangeglichen)
+    master: Path     # derselbe Ausschnitt gemastert
+    before: Analysis
+    after: Analysis
+    folder: str
+
+    def cleanup(self) -> None:
+        shutil.rmtree(self.folder, ignore_errors=True)
+
+
+def render_preview(
+    src: str,
+    settings: Settings,
+    start_fraction: float = 0.4,
+    seconds: float = 30.0,
+    level_match: bool = True,
+    progress: Callable[[str, float], None] | None = None,
+) -> Preview:
+    """Erzeugt einen kurzen A/B-Ausschnitt: Original und Master.
+
+    Mit level_match wird das Original auf dieselbe Lautheit gebracht wie der
+    Master, damit man den Klang vergleicht und nicht nur „lauter = besser“ hört.
+    """
+    say = progress or (lambda msg, frac: None)
+    ff = ffmpeg_bin()
+    folder = tempfile.mkdtemp(prefix="klangschmiede-vorschau-")
+    try:
+        total = duration(src)
+        seconds = min(seconds, total) if total > 0 else seconds
+        start = max(0.0, min(total - seconds, total * start_fraction)) if total > 0 else 0.0
+        say("Ausschnitt wird erstellt …", 0.05)
+        clip = os.path.join(folder, "ausschnitt.wav")
+        _run([ff, "-hide_banner", "-nostats", "-y", "-ss", f"{start:.2f}", "-t", f"{seconds:.2f}",
+              "-i", src, "-ac", "2", "-ar", str(settings.sample_rate), "-c:a", "pcm_f32le", clip])
+
+        def sub(msg, frac):
+            say(msg, 0.1 + 0.75 * frac)
+
+        outs = master_file(clip, folder, replace(settings, formats=("wav",)), sub)
+        master = outs["wav"]
+        after = analyze(str(master))
+        before = analyze(clip)
+
+        original = Path(clip)
+        if level_match:
+            # Gemeinsamer Pegel ohne Limiter: Original nur so weit anheben, wie
+            # sein Peak es erlaubt, den Master bei Bedarf auf dasselbe Niveau absenken.
+            say("Lautstärken werden angeglichen …", 0.9)
+            headroom = settings.true_peak - before.true_peak
+            common = min(after.lufs, before.lufs + headroom)
+            original = Path(folder) / "A_original.wav"
+            _run([ff, "-hide_banner", "-nostats", "-y", "-i", clip,
+                  "-af", f"volume={common - before.lufs:.2f}dB", "-c:a", "pcm_f32le", str(original)])
+            if after.lufs - common > 0.05:
+                quiet = Path(folder) / "B_master.wav"
+                _run([ff, "-hide_banner", "-nostats", "-y", "-i", str(master),
+                      "-af", f"volume={common - after.lufs:.2f}dB", "-c:a", "pcm_f32le", str(quiet)])
+                master = quiet
+        say("Vorschau bereit", 1.0)
+        return Preview(original, master, before, after, folder)
+    except Exception:
+        shutil.rmtree(folder, ignore_errors=True)
+        raise
+
+
 def master_file(
     src: str,
     out_dir: str,

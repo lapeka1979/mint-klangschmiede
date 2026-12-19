@@ -1,0 +1,46 @@
+"""Startet die Oberfläche headless, erstellt eine Vorschau und schaltet A/B um.
+
+Aufruf in CI: xvfb-run -a python3 tests/gui_smoke.py song.mp3
+"""
+
+import sys
+
+from gi.repository import GLib
+
+from klangschmiede.app import App
+
+song = sys.argv[1]
+app = App()
+result = {"ok": False}
+
+
+def start():
+    win = app.props.active_window
+    win.add_files([song])
+    win.on_build_preview(None)
+    GLib.timeout_add(500, check, win, 0)
+    return False
+
+
+def check(win, n):
+    if win.players:
+        win.on_play(None)
+        win.btn_a.set_active(True)   # A/B-Wechsel
+        win.btn_b.set_active(True)
+        win.on_play(None)
+        result["ok"] = win.preview is not None and win.preview.master.exists()
+        win.close()
+        app.quit()
+        return False
+    if n > 60:
+        print("Vorschau wurde nicht fertig")
+        app.quit()
+        return False
+    GLib.timeout_add(500, check, win, n + 1)
+    return False
+
+
+app.connect("activate", lambda *_: GLib.idle_add(start))
+app.run([sys.argv[0]])
+print("GUI-Test:", "OK" if result["ok"] else "FEHLER")
+sys.exit(0 if result["ok"] else 1)
