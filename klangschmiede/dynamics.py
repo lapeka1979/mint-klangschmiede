@@ -119,11 +119,13 @@ def apply_band(x: np.ndarray, sr: int, band: Band, amount: float = 1.0,
 
 def process(x: np.ndarray, sr: int, harsh: bool, mud: bool, sibilance: bool = True,
             amount: float = 1.0,
-            regions: dict[str, tuple[tuple[float, float], ...]] | None = None) -> tuple[np.ndarray, dict]:
+            regions: dict[str, tuple[tuple[float, float], ...]] | None = None,
+            amounts: dict[str, float] | None = None) -> tuple[np.ndarray, dict]:
     stats = {}
     for flag, band, key in ((mud, MUD, "demud"), (harsh, HARSH, "tame_highs"),
                             (sibilance and harsh, SIBILANCE, "tame_highs")):
         if flag:
-            x, avg = apply_band(x, sr, band, amount, None if regions is None else regions.get(key, ()))
+            strength = amount if amounts is None else amounts.get(key, 0.)
+            x, avg = apply_band(x, sr, band, strength, None if regions is None else regions.get(key, ()))
             stats[band.name] = avg
     return x, stats

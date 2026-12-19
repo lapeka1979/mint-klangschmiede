@@ -102,6 +102,23 @@ class BlindTest(unittest.TestCase):
         with closing(self.store._open()) as conn:
             self.assertEqual(conn.execute("SELECT COUNT(*) FROM votes").fetchone()[0], 2)
 
+    def test_band_profiles_are_not_interchangeable_and_must_be_in_clip(self):
+        self.adaptive.candidates[2].band_strengths={"demud":10}
+        self.adaptive.candidates[3].band_strengths={"tame_highs":10}
+        self.adaptive.candidates[3].status="Messbar wirksamer Hörkandidat"
+        self.adaptive.regions={"demud":((2,4),),"tame_highs":((50,52),)}
+        with patch("klangschmiede.blind.analyze",return_value=Analysis(-17,-3,5)):
+            session=prepare(self.comparison,self.adaptive,shuffle=lambda x:None)
+        self.assertEqual(session.strengths,{ORIGINAL:0,"10 %":"demud=10"})
+        self.assertTrue(self.store.record(session,session.reveal(1)))
+        self.assertEqual(self.store.counts("wav"),{"demud=10":1})
+        self.comparison.source_start=40
+        with patch("klangschmiede.blind.analyze",return_value=Analysis(-17,-3,5)):
+            session=prepare(self.comparison,self.adaptive,shuffle=lambda x:None)
+        self.assertEqual(session.strengths,{ORIGINAL:0,"20 %":"tame_highs=10"})
+        self.assertTrue(self.store.record(session,session.reveal(1)))
+        self.assertEqual(self.store.counts("wav"),{"tame_highs=10":1})
+
     def test_minimum_evidence_and_no_override_of_quality_warnings(self):
         self.vote("a", 1)
         self.vote("b", 1)

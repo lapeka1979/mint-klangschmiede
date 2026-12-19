@@ -9,8 +9,8 @@ from unittest.mock import patch
 import numpy as np
 
 from klangschmiede.adaptive import (BASELINE, PEAK_ONLY, build_candidates, evaluate,
-                                   intensities, render_adaptive)
-from klangschmiede.diagnostics import Diagnosis
+                                   intensities, render_adaptive, combined_settings, band_profiles)
+from klangschmiede.diagnostics import Diagnosis, Region
 from klangschmiede.comparison import Comparison, ORIGINAL, save_variant
 from klangschmiede.engine import Analysis, EngineError
 from klangschmiede.quality import BANDS, Signature, compare_signatures
@@ -87,6 +87,63 @@ class AdaptiveTest(unittest.TestCase):
         self.assertEqual(list(variants), [BASELINE])
         self.assertEqual(values, {BASELINE: 0})
         self.assertFalse(enabled)
+
+    def test_independent_planning_and_ineffective_band_excluded(self):
+        diag = Diagnosis(12, [Region("demud",2,4,8), Region("tame_highs",6,8,9)],
+                         12, 12, Analysis(-16,-3,8))
+        with patch("klangschmiede.adaptive.diagnostics.inspect", return_value=diag):
+            variants, values, enabled, notes = build_candidates("test.wav","wav",20)
+        profiles = band_profiles(variants)
+        self.assertEqual(len(variants), 5)
+        self.assertTrue(all(len(p) == 1 for p in profiles.values() if p))
+        reports = {n:report() for n in variants}
+        effects = {n:{"demud":-0.01, "tame_highs":-0.4 if p.get("tame_highs") else 0}
+                   for n,p in profiles.items() if p}
+        result = evaluate(fake_comparison(reports),values,enabled,notes,effects,profiles)
+        self.assertEqual(result.recommended, "10 % · Höhen")
+        self.assertIsNone(combined_settings(result,variants,diag.correction_regions()))
+        effects["20 % · Tiefmitten"] = {"demud":-0.3,"tame_highs":0}
+        result = evaluate(fake_comparison(reports),values,enabled,notes,effects,profiles)
+        name, settings, p = combined_settings(result,variants,diag.correction_regions())
+        self.assertEqual(settings.dynamic_amounts, {"demud":.2,"tame_highs":.1})
+        self.assertEqual(p,20)
+        variants[name] = settings
+        values[name]=p
+        reports[name]=report()
+        profiles=band_profiles(variants)
+        effects[name]={"demud":-0.3,"tame_highs":-0.01}
+        result=evaluate(fake_comparison(reports),values,enabled,notes,effects,profiles)
+        self.assertNotEqual(result.recommended,name)
+        effects[name]["tame_highs"]=-0.4
+        result=evaluate(fake_comparison(reports),values,enabled,notes,effects,profiles)
+        self.assertEqual(result.recommended,name)
+        # Re-evaluation must never grant a combined recommendation when one
+        # corresponding single candidate produces a warning.
+        reports["20 % · Tiefmitten"]=report(warning=True)
+        result=evaluate(fake_comparison(reports),values,enabled,notes,effects,profiles)
+        self.assertNotEqual(result.recommended,name)
+
+    def test_combination_actual_render_reuses_single_exports(self):
+        from klangschmiede import comparison as comp
+        with tempfile.TemporaryDirectory() as folder:
+            src = Path(folder)/"dual.wav"
+            t = np.arange(48000*12)/48000
+            x = .12*np.sin(2*np.pi*1000*t) + .065*np.sin(2*np.pi*300*t)*((t>=2)&(t<4))
+            x += .065*np.sin(2*np.pi*7000*t)*((t>=6)&(t<8))
+            x = np.stack([x,x],axis=1).astype(np.float32)
+            subprocess.run(["ffmpeg","-v","error","-f","f32le","-ar","48000","-ac","2",
+                            "-i","-","-c:a","pcm_s24le",str(src)],input=x.tobytes(),check=True)
+            data = src.read_bytes()
+            with patch("klangschmiede.comparison.master_file", wraps=comp.master_file) as render:
+                result = render_adaptive(str(src),"wav",maximum=20,seconds=10)
+            try:
+                combinations = [c for c in result.candidates if len(c.band_strengths)==2]
+                self.assertEqual(len(combinations),1,result.text())
+                self.assertEqual(render.call_count,len(result.comparison.exports))
+                self.assertTrue(all(p.exists() for p in result.comparison.exports.values()))
+                self.assertEqual(src.read_bytes(),data)
+            finally:
+                result.cleanup()
 
     def test_real_render_and_full_reports(self):
         with tempfile.TemporaryDirectory() as folder:

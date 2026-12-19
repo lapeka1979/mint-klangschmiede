@@ -204,6 +204,35 @@ relative Ausreißer erzeugen. Der normale Intelligent-Modus und manuelle
 Profile behalten ihre bisherigen Einstellungen. Der Blindhörvergleich bleibt
 die Entscheidungsgrundlage.
 
+## Version 2.6 – Unabhängige Bandkorrekturen
+
+Der adaptive Assistent rendert je erkanntem Zielband (Tiefmitten bzw. Höhen)
+getrennte Kandidaten in den gewählten Intensitätsstufen. Eine Einzelkorrektur
+muss in ihrem eigenen Zielband mindestens 0,2 dB lokale Absenkung gegenüber
+dem 0-%-Export erreichen. Messwerte der anderen erkannten Zielbänder dürfen
+nicht um mehr als 0,2 dB ansteigen; fehlende Messungen oder Qualitätswarnungen
+blockieren die Empfehlung.
+
+Erst wenn beide Bänder unabhängig bestätigt sind, entsteht genau eine
+Kombination aus ihren jeweils kleinsten wirksamen Intensitäten. Diese
+Kombination wird erneut als Ganzes überprüft; jedes angewendete Band muss
+weiterhin die Wirkungsschwelle erreichen. Bereits gerenderte Einzelvarianten
+und Format-Referenz werden ohne neue Kodierung wiederverwendet. Bei nicht
+bestätigter Kombination bleibt die kleinste geeignete Einzelvariante (oder
+Original bzw. Pegelschutz) der Hörvorschlag. Die Anzahl gerenderter
+EQ-Varianten beträgt maximal acht Einzelvarianten plus eine Kombination,
+abhängig von gewählter Obergrenze und erkannten Bändern.
+
+Der gemeinsame Hör-Ausschnitt soll möglichst beide Zielbänder enthalten.
+Sind Zeitfenster zu weit voneinander entfernt, können nicht alle Effekte
+im selben kurzen Ausschnitt hörbar sein. Der adaptive Blindvergleich nimmt
+nur bestätigte Profile auf, deren jeweilige Zielbänder im Ausschnitt liegen.
+Die normale Vorschau bietet weiterhin alle gerenderten Varianten an.
+Persönliche Blindbewertungen speichern die konkrete Band-Stärke-Kombination
+statt nur einer Prozentzahl. Frühere globale und gemeinsame lokale Stimmen
+bleiben lokal gespeichert, werden aber nicht mit 2.6-Bandprofilen vermischt.
+Das Verfahren bleibt eine Messheuristik; keine automatische Klanggarantie.
+
 ## Was es macht
 
 0. **Automatisch einstellen**: analysiert den markierten Song (Frequenzbalance, Bass-Stereo, Dynamik), setzt Häkchen und Regler passend und erklärt im Protokoll, warum. Beim Stapelbetrieb kann jeder Song seine eigene Empfehlung bekommen („Jeden Song automatisch einstellen“).

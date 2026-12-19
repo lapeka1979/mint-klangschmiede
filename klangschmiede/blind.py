@@ -16,16 +16,16 @@ from .engine import EngineError, analyze
 
 LEVEL_TOLERANCE = 0.3  # LU, tatsächlich gemessene Ausschnittslautheit
 MIN_SONGS = 3
-# Stärke bedeutet ab 2.5 lokale statt globale Bearbeitung. Alte Bewertungen
-# bleiben erhalten, werden aber nicht als Nachweis für neue Verfahren verwendet.
-PREFERENCE_SCHEMA = ":local-v1"
+# 2.6 trennt Bandprofile. Alte Stimmen bleiben erhalten, werden aber
+# nicht als Nachweis für ein neues unabhängiges Bandprofil verwendet.
+PREFERENCE_SCHEMA = ":band-v1"
 
 
 @dataclass
 class BlindSession:
     names: tuple[str, ...]       # zufällige Zuordnung, erst nach Abstimmung offenlegen
     levels: tuple[float, ...]
-    strengths: dict[str, int] | None = None
+    strengths: dict[str, int | str] | None = None
     song_hash: str | None = None
     format: str = "wav"
     voted: bool = False
@@ -50,6 +50,25 @@ def fingerprint(path: str) -> str:
     return digest.hexdigest()
 
 
+def profile_token(candidate) -> int | str:
+    profile = getattr(candidate, "band_strengths", {})
+    return ";".join(f"{key}={value}" for key,value in sorted(profile.items())) if profile else candidate.intensity
+
+
+def preference_label(token: int | str) -> str:
+    if isinstance(token, int):
+        return f"{token} %"
+    labels = {"demud": "Tiefmitten", "tame_highs": "Höhen"}
+    return " + ".join(f"{labels.get(key, key)} {value} %" for key,value in
+                      (part.split("=", 1) for part in token.split(";")))
+
+
+def preview_covers_profile(comparison: Comparison, profile, regions) -> bool:
+    start, end = comparison.source_start, comparison.source_start + comparison.seconds
+    return all(any(min(end,b)-max(start,a) >= min(2.,comparison.seconds,b-a)-1e-6
+                   for a,b in regions.get(key, ())) for key in profile)
+
+
 def prepare(comparison: Comparison, adaptive=None, shuffle=None) -> BlindSession:
     if not comparison.matched:
         raise EngineError("Für den Blindtest zuerst „Gleich laut vergleichen“ aktivieren und neu rendern.")
@@ -59,13 +78,23 @@ def prepare(comparison: Comparison, adaptive=None, shuffle=None) -> BlindSession
     if adaptive is not None:
         # Format-Referenz und reiner Gain sind keine eigenen EQ-Stufen;
         # sie würden die Wahl zugunsten mehrfach vorhandener Originale verzerren.
-        strengths = {ORIGINAL: 0, **{c.name: c.intensity for c in adaptive.candidates
-                                     if c.intensity > 0}}
+        strengths = {ORIGINAL: 0}
+        for c in adaptive.candidates:
+            if c.intensity <= 0:
+                continue
+            profile = getattr(c, "band_strengths", {})
+            regions = getattr(adaptive, "regions", {})
+            # Bei echten 2.6-Profilen keine unbestätigten oder im Hörfenster
+            # nicht enthaltenen Bandwirkungen als persönliche Wahl speichern.
+            if profile and (c.status != "Messbar wirksamer Hörkandidat"
+                            or not preview_covers_profile(comparison, profile, regions)):
+                continue
+            strengths[c.name] = profile_token(c)
         names = list(strengths)
     else:
         names = [ORIGINAL, *comparison.exports]
     if len(names) < 2:
-        raise EngineError("Keine unterschiedliche EQ-Stufe vorhanden. Das Original bleibt der Vorschlag.")
+        raise EngineError("Keine unterschiedliche EQ-Stufe mit bestätigter Wirkung im Hör-Ausschnitt vorhanden. Original oder regulären Variantenvergleich verwenden.")
     (shuffle or random.SystemRandom().shuffle)(names)
     levels = tuple(analyze(str(comparison.clips[n])).lufs for n in names)
     if (any(not math.isfinite(v) or v <= -70 for v in levels)
@@ -144,12 +173,12 @@ class PreferenceStore:
             elif len(winners) == 1:
                 p = winners[0]
                 if adaptive is None:
-                    parts.append(f"{p} % wurde in mindestens zwei Dritteln der Tests gewählt.")
-                elif any(c.intensity == p and c.status == "Messbar wirksamer Hörkandidat"
+                    parts.append(f"{preference_label(p)} wurde in mindestens zwei Dritteln der Tests gewählt.")
+                elif any(profile_token(c) == p and c.status == "Messbar wirksamer Hörkandidat"
                        for c in adaptive.candidates):
-                    parts.append(f"Persönlicher Hörhinweis: {p} % häufiger gewählt, hier messbar unauffällig. Erneut hören.")
+                    parts.append(f"Persönlicher Hörhinweis: {preference_label(p)} häufiger gewählt, hier messbar unauffällig. Erneut hören.")
                 else:
-                    parts.append("Häufig gewählte Stärke ist hier nicht als schonender Kandidat bestätigt.")
+                    parts.append("Häufig gewählte Stärke bzw. Bandkombination ist hier nicht als schonender Kandidat bestätigt.")
             else:
                 parts.append("Keine eindeutige übertragbare Stärke.")
         parts.append("Keine automatische Änderung oder Qualitätsgarantie.")

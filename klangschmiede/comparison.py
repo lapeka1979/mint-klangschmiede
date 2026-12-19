@@ -35,6 +35,8 @@ class Comparison:
     full_reports: dict[str, QualityReport] = field(default_factory=dict)
     full_report_errors: dict[str, str] = field(default_factory=dict)
     source_identity: tuple[int, int, int, int] | None = None
+    render_settings: dict[str, Settings] = field(default_factory=dict)
+    offsets: dict[str, float] = field(default_factory=dict)
 
     @property
     def original(self) -> Path:
@@ -56,7 +58,7 @@ def source_identity(path: str) -> tuple[int, int, int, int]:
 def render_comparison(src: str, variants: dict[str, Settings], start_fraction: float = 0.4,
                       seconds: float = 30, level_match: bool = True,
                       progress: Callable[[str, float], None] | None = None,
-                      measure_full: bool = False) -> Comparison:
+                      measure_full: bool = False, reuse: Comparison | None = None) -> Comparison:
     """Einmal vollständig pro Variante rendern, dann alle auf dieselbe Zeit und Lautheit abgleichen."""
     if not variants or ORIGINAL in variants or seconds <= 0:
         raise EngineError("Ungültige Vergleichsauswahl.")
@@ -70,7 +72,12 @@ def render_comparison(src: str, variants: dict[str, Settings], start_fraction: f
     try:
         identity = source_identity(src)
         exports, offsets = {}, {}
-        full = {ORIGINAL: analyze(src)}
+        if reuse is not None and (reuse.source != src or reuse.source_identity != identity
+                                  or reuse.format != fmt or any(
+                                      name not in variants or reuse.render_settings.get(name) != variants[name]
+                                      or name not in reuse.offsets for name in reuse.exports)):
+            raise EngineError("Vorhandene Vergleichsexporte passen nicht mehr zur Quelle oder Auswahl.")
+        full = {ORIGINAL: reuse.full_analyses[ORIGINAL] if reuse is not None else analyze(src)}
         original_duration = duration(src)
         lo, hi = 0.0, original_duration
         for i, (name, settings) in enumerate(variants.items()):
@@ -79,15 +86,28 @@ def render_comparison(src: str, variants: dict[str, Settings], start_fraction: f
             timing = {}
             def sub(msg, frac, index=i, label=name):
                 say(f"{label}: {msg}", 0.72 * (index + frac) / len(variants))
-            result = master_file(src, str(dest), replace(settings, formats=(fmt,),
-                                 instrumental=False, export_stems=False), sub, timing=timing)
-            path = result[fmt]
+            if reuse is not None and name in reuse.exports:
+                old_path = reuse.exports[name]
+                dest.mkdir(parents=True, exist_ok=True)
+                path = dest / old_path.name
+                # Keine neue Kodierung: vorhandenen vollständigen Export übernehmen.
+                try:
+                    os.link(old_path, path)
+                except OSError:
+                    shutil.copy2(old_path, path)
+                offset = reuse.offsets[name]
+                sub("Vorhandener Export übernommen", 1.0)
+            else:
+                result = master_file(src, str(dest), replace(settings, formats=(fmt,),
+                                     instrumental=False, export_stems=False), sub, timing=timing)
+                path = result[fmt]
+                offset = timing.get("source_start", 0.0)
             exports[name] = path
-            offset = timing.get("source_start", 0.0)
             offsets[name] = offset
             lo = max(lo, offset)
             hi = min(hi, offset + duration(str(path)))
-            full[name] = analyze(str(path))
+            full[name] = (reuse.full_analyses[name] if reuse is not None and name in reuse.exports
+                          else analyze(str(path)))
         available = hi - lo
         if available <= 0:
             raise EngineError("Die Varianten haben keinen gemeinsamen hörbaren Zeitbereich.")
@@ -164,9 +184,11 @@ def render_comparison(src: str, variants: dict[str, Settings], start_fraction: f
                     _run([ffmpeg_bin(), "-hide_banner", "-nostats", "-y", "-i", str(clip),
                           "-af", f"volume={gain:.4f}dB", "-c:a", "pcm_f32le", str(adjusted)])
                     clips[name] = adjusted
+        if identity != source_identity(src):
+            raise EngineError("Quelldatei wurde während des Vergleichs verändert.")
         say("Vergleich bereit", 1.0)
         return Comparison(src, clips, exports, analyses, full, gains, matched,
-                          fmt, start, length, folder, reports, report_errors, full_reports, full_errors, identity)
+                          fmt, start, length, folder, reports, report_errors, full_reports, full_errors, identity, dict(variants), offsets)
     except BaseException:
         shutil.rmtree(folder, ignore_errors=True)
         raise

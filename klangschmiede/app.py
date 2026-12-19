@@ -1003,7 +1003,7 @@ class Window(Gtk.ApplicationWindow):
         def refresh():
             try:
                 info.set_text("Nur adaptive Blindbewertungen werden lokal gespeichert. "
-                              "Keine Audiodateien oder Dateinamen. Ältere Bewertungen des globalen EQ bleiben gespeichert, werden aber nicht mit lokalen EQ-Bewertungen vermischt.\n\n" +
+                              "Keine Audiodateien oder Dateinamen. Ältere Bewertungen bleiben gespeichert; ab 2.6 werden einzelne Bandstärken und Kombinationen separat bewertet.\n\n" +
                               "\n\n".join(self.preferences.summary(fmt) for fmt in ("wav", "wav16", "flac", "mp3")))
             except Exception as e:
                 info.set_text(f"Hörpräferenzen nicht lesbar: {e}")

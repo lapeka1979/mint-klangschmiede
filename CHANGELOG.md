@@ -1,5 +1,12 @@
 # Änderungsprotokoll
 
+## 2.6.0 – Unabhängige Bandkorrekturen
+
+- Tiefmitten und Höhen separat mit mehreren Intensitäten prüfen; unwirksame Einzelkorrekturen nicht kombinieren.
+- Höchstens eine Kombination aus jeweils kleinster bestätigter Bandstärke, erneut vollständig prüfen.
+- Vorhandene vollständige Exporte wiederverwenden, Quellenänderungen erkennen und gemeinsamen Hör-Ausschnitt möglichst auf beide Bänder ausrichten.
+- Blindbewertungen nach konkretem Bandprofil, nur bestätigte und im Ausschnitt vertretene Profile; ältere Stimmen bleiben getrennt.
+
 ## 2.5.0 – Zeitliche Klangdiagnose und lokaler adaptiver EQ
 
 - Zeitfensteranalyse mit songinternen Referenzwerten, Aktivitäts- und Mindestdauerprüfung; Bass, Tiefmitten, Präsenz und Höhen mit Zeitstempeln.

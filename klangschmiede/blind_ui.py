@@ -24,6 +24,15 @@ class BlindWindow(Gtk.Window):
                               "Lautheitsunterschied höchstens 0,3 LU. Höre jede Variante mindestens kurz an.",
                               xalign=0, wrap=True)
         box.append(self.info)
+        # Bei zwei Zielbändern sind bis zu neun EQ-Varianten möglich.
+        # Die Bedienelemente für die Abstimmung bleiben deshalb außerhalb
+        # der scrollbaren Variantenliste sichtbar.
+        variant_scroll = Gtk.ScrolledWindow(vexpand=True)
+        variant_scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        variant_scroll.set_min_content_height(120)
+        variant_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        variant_scroll.set_child(variant_box)
+        box.append(variant_scroll)
         group = None
         for i in range(len(session.names)):
             row = Gtk.Box(spacing=10)
@@ -38,7 +47,7 @@ class BlindWindow(Gtk.Window):
                 group = radio
             radio.set_sensitive(False)
             row.append(radio)
-            box.append(row)
+            variant_box.append(row)
             self.buttons.append(play)
             self.radios.append(radio)
         self.tie = Gtk.CheckButton(label="Keine Präferenz")

@@ -79,6 +79,12 @@ class DiagnosticsTest(unittest.TestCase):
         self.assertEqual(choose_preview_fraction(200, 30, 0.45, regions), 0.45)
         self.assertEqual(choose_preview_fraction(20, 30, 0.4, regions), 0.4)
 
+    def test_preview_prefers_overlap_with_both_bands(self):
+        regions = {"demud": ((5,8),), "tame_highs": ((16,19),)}
+        f = choose_preview_fraction(100, 20, 0.7, regions)
+        self.assertLessEqual(f*100,6)
+        self.assertGreaterEqual(f*100+20,18)
+
     def test_local_effect_longest_span_and_failure_not_credited(self):
         comparison = SimpleNamespace(exports={BASELINE: Path("base.wav"), "10 %": Path("candidate.wav")})
         with patch("klangschmiede.adaptive.signature", side_effect=[
