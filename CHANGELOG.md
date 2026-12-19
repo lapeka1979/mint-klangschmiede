@@ -1,5 +1,12 @@
 # Änderungsprotokoll
 
+## 2.8.0 – Persönlicher Abschnitts-Hörvergleich
+
+- Bestätigte Korrekturfenster einzeln, bei Überschneidung gemeinsam, gegen gleich laute 0-%-Formatreferenz blind hören.
+- Vorhandene Voll-Exporte für die Ausschnitte wiederverwenden; keine neue Song-Kodierung.
+- Abschnittsentscheidungen getrennt lokal speichern; nach drei verschiedenen Dateien vorsichtige Hinweise je Band-Stärke-Profil.
+- Nur explizit akzeptierte Abschnitte auf Wunsch neu rendern und erneut vollständig prüfen.
+
 ## 2.7.0 – Individuelle Zeitfensterkorrektur
 
 - Alle markierten Fenster gegen die 0-%-Formatreferenz prüfen, mit lokalen Klangschutzregeln; ein Decoderlauf je Export.

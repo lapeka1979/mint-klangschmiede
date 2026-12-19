@@ -3,7 +3,7 @@ from gi.repository import Gtk
 
 
 class BlindWindow(Gtk.Window):
-    def __init__(self, parent, session, comparison, on_vote, on_close):
+    def __init__(self, parent, session, comparison, on_vote, on_close, section_label=None):
         super().__init__(title="Blindhörvergleich", transient_for=parent, modal=True)
         self.set_default_size(520, 460)
         self.session = session
@@ -11,6 +11,10 @@ class BlindWindow(Gtk.Window):
         self.on_vote = on_vote
         self.on_done = on_close
         self.media = None
+        self.section_mode = section_label is not None
+        self.section_media = {}
+        self.elapsed = {}
+        self.last_timestamp = None
         self.heard = set()
         self.buttons = []
         self.radios = []
@@ -23,6 +27,10 @@ class BlindWindow(Gtk.Window):
         self.info = Gtk.Label(label="Zufällige Reihenfolge. Derselbe Ausschnitt, gemessener "
                               "Lautheitsunterschied höchstens 0,3 LU. Höre jede Variante mindestens kurz an.",
                               xalign=0, wrap=True)
+        if section_label:
+            self.info.set_text(f"{section_label} – Vergleich mit 0-%-Formatreferenz, nicht mit einer anderen Kodierung. "
+                               "Zufällige Reihenfolge, höchstens 0,3 LU Unterschied. Beide Varianten anhören. "
+                               "Bei Überschneidungen wird die Gruppe zusammen bewertet.")
         box.append(self.info)
         # Bei zwei Zielbändern sind bis zu neun EQ-Varianten möglich.
         # Die Bedienelemente für die Abstimmung bleiben deshalb außerhalb
@@ -68,6 +76,12 @@ class BlindWindow(Gtk.Window):
         close.connect("clicked", lambda *_: self.close())
         actions.append(close)
         box.append(actions)
+        if self.section_mode:
+            for i,name in enumerate(session.names):
+                media = Gtk.MediaFile.new_for_filename(str(comparison.clips[name]))
+                media.connect("notify::timestamp",self._timestamp,i)
+                media.connect("notify::error",self._error)
+                self.section_media[i] = media
         for radio in [*self.radios, self.tie]:
             radio.set_active(False)
             radio.connect("toggled", self._update_vote)
@@ -78,11 +92,21 @@ class BlindWindow(Gtk.Window):
             media.pause()
 
     def _play(self, _button, index):
+        position = (self.media.get_timestamp() if self.section_mode and self.media is not None
+                    and self.media.get_playing() else 0)
         self._stop()
-        media = Gtk.MediaFile.new_for_filename(str(self.comparison.clips[self.session.names[index]]))
+        if self.section_mode and index in self.section_media:
+            media = self.section_media[index]
+        else:
+            media = Gtk.MediaFile.new_for_filename(str(self.comparison.clips[self.session.names[index]]))
+            media.connect("notify::timestamp", self._timestamp, index)
+            media.connect("notify::error", self._error)
+            if self.section_mode:
+                self.section_media[index] = media
+        self.last_timestamp = None
+        if self.section_mode and media.is_seekable():
+            media.seek(position)
         self.media = media
-        media.connect("notify::timestamp", self._timestamp, index)
-        media.connect("notify::error", self._error)
         self.status.set_text(f"Variante {index+1} wird abgespielt.")
         media.play()
 
@@ -91,7 +115,18 @@ class BlindWindow(Gtk.Window):
             self.status.set_text("Wiedergabe fehlgeschlagen. Prüfe die Audio-Ausgabe.")
 
     def _timestamp(self, media, _prop, index):
-        if self.media is not media or self.session.voted or media.get_timestamp() < self.threshold:
+        if self.media is not media or self.session.voted:
+            return
+        timestamp = media.get_timestamp()
+        if self.section_mode:
+            # Credit only actual forward playback, not the timestamp jumped to
+            # during A/B switching. Replaying a short clip is allowed.
+            previous, self.last_timestamp = self.last_timestamp, timestamp
+            if previous is not None and 0 < timestamp-previous <= 500_000 and not media.get_property("seeking"):
+                self.elapsed[index] = self.elapsed.get(index,0) + timestamp-previous
+            if self.elapsed.get(index,0) < self.threshold:
+                return
+        elif timestamp < self.threshold:
             return
         self.heard.add(index)
         self.buttons[index].set_label(f"▶ Variante {index+1} ✓")
@@ -123,5 +158,6 @@ class BlindWindow(Gtk.Window):
 
     def _close(self, *_args):
         self._stop()
+        self.section_media.clear()
         self.on_done()
         return False

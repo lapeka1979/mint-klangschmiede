@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from contextlib import closing
 import hashlib
+import json
 import math
 import os
 import random
@@ -144,6 +145,10 @@ class PreferenceStore:
             conn.execute("""CREATE TABLE IF NOT EXISTS votes (
                 song_hash TEXT NOT NULL, format TEXT NOT NULL, strength INTEGER,
                 PRIMARY KEY(song_hash, format))""")
+            conn.execute("""CREATE TABLE IF NOT EXISTS section_votes (
+                song_hash TEXT NOT NULL, format TEXT NOT NULL, section TEXT NOT NULL,
+                profile TEXT NOT NULL, accepted INTEGER,
+                PRIMARY KEY(song_hash,format,section))""")
         except BaseException:
             conn.close()
             raise
@@ -160,6 +165,38 @@ class PreferenceStore:
                          (session.song_hash, session.format + PREFERENCE_SCHEMA, strength))
         return True
 
+    def record_section(self, preview, winner):
+        session = preview.session
+        if not session.voted or session.song_hash is None or winner != session.winner:
+            return False
+        accepted = None if winner is None else int(session.strengths[winner] != 0)
+        section = json.dumps(preview.section.windows, separators=(",", ":"))
+        with closing(self._open()) as conn, conn:
+            conn.execute("INSERT OR REPLACE INTO section_votes VALUES (?,?,?,?,?)",
+                         (session.song_hash,session.format,section,preview.section.profile,accepted))
+        return True
+
+    def section_summary(self, fmt):
+        if not self.path.exists():
+            return "Noch keine Abschnittsbewertungen."
+        with closing(self._open()) as conn:
+            rows = conn.execute("SELECT song_hash,profile,accepted FROM section_votes WHERE format=?", (fmt,)).fetchall()
+        by_profile = {}
+        for song,profile,vote in rows:
+            by_profile.setdefault(profile,{}).setdefault(song,set()).add(vote)
+        lines = []
+        for profile,songs in sorted(by_profile.items()):
+            count = Counter(next(iter(v)) if len(v)==1 else None for v in songs.values())
+            n = len(songs)
+            hint = ""
+            if n >= MIN_SONGS:
+                if count[1]*3 >= n*2:
+                    hint = " · häufiger akzeptiert; erneut hören"
+                elif count[0]*3 >= n*2:
+                    hint = " · häufiger Originalgetreu bevorzugt"
+            lines.append(f"{preference_label(profile)}: {n} Dateien, {count[1]} akzeptiert, {count[0]} abgelehnt, {count[None]} uneindeutig{hint}.")
+        return "\n".join(lines) or "Noch keine Abschnittsbewertungen."
+
     def counts(self, fmt: str) -> Counter:
         if not self.path.exists():
             return Counter()
@@ -171,6 +208,7 @@ class PreferenceStore:
         if self.path.exists():
             with closing(self._open()) as conn, conn:
                 conn.execute("DELETE FROM votes")
+                conn.execute("DELETE FROM section_votes")
 
     def summary(self, fmt: str, adaptive=None) -> str:
         counts = self.counts(fmt)

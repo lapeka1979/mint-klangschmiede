@@ -42,6 +42,8 @@ class Window(Gtk.ApplicationWindow):
         self.preview = None
         self.adaptive_result = None
         self.blind_window = None
+        self.section_items = []
+        self.section_decisions = {}
         self.preferences = PreferenceStore(Path(CONFIG).with_name("hoerpraeferenzen.sqlite3"))
         self.players: dict[str, Gtk.MediaFile] = {}
         self.curves = None
@@ -280,6 +282,22 @@ class Window(Gtk.ApplicationWindow):
         self.preferences_button.connect("clicked", self.on_preferences)
         blind_row.append(self.preferences_button)
         root.append(blind_row)
+        self.section_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        section_row = Gtk.Box(spacing=6)
+        self.section_select = Gtk.DropDown.new_from_strings([])
+        self.section_select.set_hexpand(True)
+        section_row.append(self.section_select)
+        self.section_button = Gtk.Button(label="Abschnitt prüfen")
+        self.section_button.connect("clicked", self.on_section)
+        section_row.append(self.section_button)
+        self.section_box.append(section_row)
+        self.section_info = Gtk.Label(xalign=0, wrap=True)
+        self.section_box.append(self.section_info)
+        self.section_apply = Gtk.Button(label="Nur akzeptierte Abschnitte vorbereiten")
+        self.section_apply.connect("clicked", self.on_section_apply)
+        self.section_box.append(self.section_apply)
+        self.section_box.set_visible(False)
+        root.append(self.section_box)
         self.preference_hint = Gtk.Label(xalign=0, wrap=True)
         self.preference_hint.set_visible(False)
         root.append(self.preference_hint)
@@ -822,6 +840,10 @@ class Window(Gtk.ApplicationWindow):
             self.preview.cleanup()
         self.preview = comparison
         self.adaptive_result = adaptive
+        from .section import sections
+        self.section_items = sections(adaptive)
+        self.section_decisions = {}
+        self._refresh_sections()
         self.comparison_curves = curves
         self.variant_names = list(comparison.exports)
         self.compare_select.set_model(Gtk.StringList.new(self.variant_names))
@@ -986,7 +1008,7 @@ class Window(Gtk.ApplicationWindow):
         self.preference_hint.set_visible(self.adaptive_result is not None)
         if self.adaptive_result is not None:
             try:
-                self.preference_hint.set_text(self.preferences.summary(self.preview.format, self.adaptive_result))
+                self.preference_hint.set_text(self.preferences.summary(self.preview.format, self.adaptive_result) + "\n" + self.preferences.section_summary(self.preview.format))
             except Exception as e:
                 self.preference_hint.set_text(f"Hörpräferenzen nicht lesbar: {e}")
 
@@ -1002,9 +1024,9 @@ class Window(Gtk.ApplicationWindow):
         box.append(info)
         def refresh():
             try:
-                info.set_text("Nur adaptive Blindbewertungen werden lokal gespeichert. "
+                info.set_text("Adaptive Blindbewertungen und Abschnittsentscheidungen werden lokal gespeichert. "
                               "Keine Audiodateien oder Dateinamen. Ältere Bewertungen bleiben gespeichert; ab 2.7 werden hörbare Bandstärken aus bestätigten Zeitfenstern separat bewertet.\n\n" +
-                              "\n\n".join(self.preferences.summary(fmt) for fmt in ("wav", "wav16", "flac", "mp3")))
+                              "\n\n".join(self.preferences.summary(fmt) + "\n" + self.preferences.section_summary(fmt) for fmt in ("wav", "wav16", "flac", "mp3")))
             except Exception as e:
                 info.set_text(f"Hörpräferenzen nicht lesbar: {e}")
         refresh()
@@ -1027,6 +1049,103 @@ class Window(Gtk.ApplicationWindow):
         done.connect("clicked", lambda *_: dialog.close())
         box.append(done)
         dialog.present()
+
+    def _refresh_sections(self):
+        idx = self.section_select.get_selected()
+        labels = []
+        for section in self.section_items:
+            status = ("offen" if section not in self.section_decisions else
+                      {True:"akzeptiert", False:"abgelehnt", None:"keine Präferenz"}[self.section_decisions[section]])
+            labels.append(f"{section.label} · {status}")
+        self.section_select.set_model(Gtk.StringList.new(labels))
+        if labels:
+            self.section_select.set_selected(min(idx,len(labels)-1) if idx < len(labels) else 0)
+        self.section_box.set_visible(bool(labels))
+        self.section_button.set_sensitive(bool(labels) and not self.busy)
+        self.section_apply.set_sensitive(not self.busy and any(v is True for v in self.section_decisions.values()))
+        self.section_info.set_text(f"{sum(v is True for v in self.section_decisions.values())} von {len(labels)} Abschnitten akzeptiert. "
+                                   "Offene, abgelehnte und unentschiedene Abschnitte entfallen im persönlichen Plan.")
+
+    def on_section(self, _button):
+        index = self.section_select.get_selected()
+        if self.busy or self.blind_window or index >= len(self.section_items):
+            return
+        for media in self.players.values():
+            media.pause()
+        self.play.set_icon_name("media-playback-start-symbolic")
+        self._run_background(self._section_worker, self.adaptive_result, self.section_items[index])
+
+    def _section_worker(self, adaptive, section):
+        from .section import prepare_section
+        local = None
+        try:
+            self._ui(self.progress.set_text,"Abschnitt aus vorhandenen Exporten vorbereiten …")
+            local = prepare_section(adaptive,section)
+        except (Cancelled, EngineError, OSError, ValueError, MemoryError) as e:
+            self._ui(self.write,f"Abschnittsvergleich: {e}")
+        finally:
+            self._ui(self._finish,"Bereit")
+        if local is not None:
+            if self.cancel_event.is_set() or self.closing:
+                local.cleanup()
+            else:
+                self._ui(self._show_section,adaptive,local)
+
+    def _show_section(self, adaptive, local):
+        if self.closing or self.busy or self.adaptive_result is not adaptive:
+            local.cleanup()
+            return
+        from .blind_ui import BlindWindow
+        from .adaptive import BASELINE
+        def vote(session,winner):
+            self.section_decisions[local.section] = None if winner is None else winner != BASELINE
+            self._refresh_sections()
+            try:
+                saved = self.preferences.record_section(local,winner)
+                message = "Lokal gespeichert." if saved else "Nur für diese Sitzung bewertet."
+            except Exception as e:
+                message = f"Speichern fehlgeschlagen: {e}"
+            self._refresh_preferences()
+            return message + " Kein automatischer Export."
+        def close():
+            local.cleanup()
+            self._blind_closed()
+        self.blind_window = BlindWindow(self, local.session, local, vote, close,
+                                       section_label=local.section.label)
+        self.blind_window.present()
+
+    def on_section_apply(self, _button):
+        if self.busy or self.blind_window or not any(v is True for v in self.section_decisions.values()):
+            return
+        if all(self.section_decisions.get(section) is True for section in self.section_items):
+            self.compare_select.set_selected(self.variant_names.index(self.adaptive_result.recommended))
+            self.btn_b.set_active(True)
+            self.write("Alle Abschnitte akzeptiert. Der bereits geprüfte Export steht als B bereit; keine neue Kodierung.")
+            return
+        for media in self.players.values():
+            media.pause()
+        self.play.set_icon_name("media-playback-start-symbolic")
+        self._run_background(self._section_apply_worker,self.adaptive_result,dict(self.section_decisions))
+
+    def _section_apply_worker(self, adaptive, decisions):
+        from .section import render_approved
+        result = None
+        def progress(msg, frac):
+            self._ui(self.progress.set_text,msg)
+            self._ui(self.progress.set_fraction,frac)
+        try:
+            result = render_approved(adaptive,decisions,progress)
+            curves = self._comparison_spectra(result.comparison)
+            if self.closing or self.cancel_event.is_set():
+                return
+            self._ui(self._preview_ready,result.comparison,curves,result)
+            result = None
+        except Exception as e:
+            self._ui(self.write,f"Persönlicher Plan: {e}")
+        finally:
+            if result:
+                result.cleanup()
+            self._ui(self._finish,"Bereit")
 
     def on_blind(self, _button):
         if self.busy or self.blind_window or not self.preview or not self.players:
@@ -1360,6 +1479,8 @@ class Window(Gtk.ApplicationWindow):
         self.pv_build.set_sensitive(False)
         self.save_variant_button.set_sensitive(False)
         self.blind_button.set_sensitive(False)
+        self.section_button.set_sensitive(False)
+        self.section_apply.set_sensitive(False)
         self.preferences_button.set_sensitive(False)
         self.cancel.set_sensitive(True)
 
@@ -1387,6 +1508,7 @@ class Window(Gtk.ApplicationWindow):
         self.save_variant_button.set_sensitive(bool(self.players))
         self.blind_button.set_sensitive(bool(self.players and self.preview and self.preview.matched))
         self.preferences_button.set_sensitive(True)
+        self._refresh_sections()
         self.progress.set_text(text)
 
     def _analyze_worker(self, files) -> None:

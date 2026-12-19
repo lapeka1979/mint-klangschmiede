@@ -370,3 +370,28 @@ Was die MP3/M4A-Kompression schon entfernt hat, kann kein Mastering zurückholen
 ## Neue Version veröffentlichen
 
 Versionsnummer in `klangschmiede/__init__.py` erhöhen, dann einen Tag `vX.Y.Z` pushen. GitHub Actions testet, baut die `.deb` und hängt sie an das Release.
+
+### Persönlicher Abschnitts-Hörvergleich (2.8)
+
+Nach dem adaptiven Vergleich zeigt **Abschnitt prüfen** die bestätigten Fenster des
+empfohlenen EQ-Kandidaten. Überlappende Fenster bilden eine gemeinsame Hörgruppe.
+Die Software schneidet beide Varianten aus vorhandenen Exporten: 0-%-Formatreferenz
+und korrigierte Version, zufällig angeordnet, mit maximal 0,3 LU gemessenem
+Lautheitsunterschied. Das trennt die EQ-Wirkung möglichst von Formatänderungen;
+der Originaldatei-Vergleich bleibt in der normalen A/B-Ansicht verfügbar.
+Bei vorbereitetem, seekfähigem GTK-Audio wird beim Wechsel dieselbe Position
+angefahren; sonst beginnt der Ausschnitt erneut. Kein garantierter lückenloser Wechsel.
+
+Nach dem Aufdecken wird die Entscheidung lokal je Datei, Format, Fenster und Stärke
+gespeichert (nur Hash und Bewertungsdaten). Dieselbe Datei zählt für persönliche
+Hinweise pro Profil höchstens einmal. Widersprüchliche Entscheidungen zählen als
+uneindeutig. Ab drei Dateien und mindestens zwei Dritteln Zustimmung bzw. Ablehnung
+erscheint ein Hörhinweis, keine automatische Einstellung.
+
+**Nur akzeptierte Abschnitte vorbereiten** nutzt ausschließlich in der aktuellen
+Sitzung ausdrücklich akzeptierte Gruppen. Nicht bewertete, abgelehnte und
+unentschiedene Abschnitte entfallen. Sind alle akzeptiert, bleibt der vorhandene
+Export erhalten. Andernfalls wird der reduzierte Plan neu gerendert und auf
+Globalklang und alle ursprünglichen Fenster überprüft. Bei fehlender Bestätigung
+bleibt der alte Vergleich erhalten. Anschließend kann B wie gewohnt gespeichert
+werden; Originaldatei und bisherige Exporte werden nicht überschrieben.
