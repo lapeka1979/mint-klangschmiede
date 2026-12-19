@@ -161,17 +161,18 @@ class Window(Gtk.ApplicationWindow):
         # --- Profi-Modus ---------------------------------------------------
         root.append(self._heading("Profi-Modus – Spuren einzeln bearbeiten"))
         pro = Gtk.Box(spacing=8)
-        self.cb_stems = Gtk.CheckButton(label="Stem-Trennung (Gesang, Drums, Bass, Rest)", sensitive=False)
+        self.cb_stems = Gtk.CheckButton(label="Stem-Trennung (Gesang/Drums/Bass/Rest)", sensitive=False)
         self.cb_stems.set_tooltip_text("Der Song wird per KI (Demucs) in vier Spuren zerlegt, jede wird "
                                        "einzeln bearbeitet und neu gemischt. Dauert ca. 1–2 Minuten pro Song.")
         pro.append(self.cb_stems)
-        self.stems_install = Gtk.Button(label="Installieren … (ca. 1,2 GB)", visible=False)
-        self.stems_install.connect("clicked", self.on_install_stems)
-        pro.append(self.stems_install)
         self.stems_state = Gtk.Label(label="wird geprüft …", xalign=0)
         self.stems_state.add_css_class("dim-label")
         pro.append(self.stems_state)
         root.append(pro)
+        self.stems_install = Gtk.Button(label="Profi-Modus installieren … (ca. 1,2 GB)", visible=False,
+                                        halign=Gtk.Align.START)
+        self.stems_install.connect("clicked", self.on_install_stems)
+        root.append(self.stems_install)
         grid3 = Gtk.Grid(column_spacing=12, row_spacing=4)
         self.vocal_gain = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, -3, 3, 0.5)
         self.vocal_gain.set_value(0)
@@ -704,7 +705,7 @@ class Window(Gtk.ApplicationWindow):
         self.cb_stems.set_sensitive(ready)
         self.stems_install.set_visible(not ready)
         self.stems_controls.set_sensitive(ready and self.cb_stems.get_active())
-        self.stems_state.set_text("bereit" if ready else "nicht installiert (braucht Internet)")
+        self.stems_state.set_text("bereit" if ready else "nicht installiert")
 
     def on_install_stems(self, _b) -> None:
         if self.busy:
