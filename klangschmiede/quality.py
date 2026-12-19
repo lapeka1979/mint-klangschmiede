@@ -108,6 +108,37 @@ def signature(path: str, start: float = 0, seconds: float | None = None) -> Sign
                 "-map", "0:a:0", "-ar", str(RATE), "-ac", str(measured_channels),
                 "-f", "f32le", "-"]).stdout
     x = np.frombuffer(raw, dtype=np.float32).reshape(-1, measured_channels)
+    return signature_samples(x, native_rate, channels)
+
+
+def window_signatures(path: str, spans: set[tuple[float, float]]) -> dict[tuple[float, float], Signature]:
+    """Ein Decoderlauf pro Export, dann identische Messung je Zeitfenster."""
+    if not spans:
+        return {}
+    channels = native_channels(path)
+    native_rate = native_sample_rate(path)
+    measured_channels = 1 if channels == 1 else 2
+    raw = _run([ffmpeg_bin(), "-hide_banner", "-nostats", "-i", path, "-map", "0:a:0",
+                "-ar", str(RATE), "-ac", str(measured_channels), "-f", "f32le", "-"]).stdout
+    x = np.frombuffer(raw, dtype=np.float32).reshape(-1, measured_channels)
+    result = {}
+    for start,end in sorted(spans):
+        _check_cancel()
+        a,b = round(start*RATE), round(end*RATE)
+        # Nicht über das dekodierte Ende hinaus messen; unvollständiges
+        # Zeitfenster wird als fehlende Messung behandelt.
+        if 0 <= a < b <= len(x) and b-a >= RATE//2:
+            try:
+                result[(start,end)] = signature_samples(x[a:b], native_rate, channels)
+            except Cancelled:
+                raise
+            except (EngineError, ValueError, MemoryError):
+                continue
+    return result
+
+
+def signature_samples(x: np.ndarray, native_rate: int, channels: int) -> Signature:
+    """Gemeinsame spektrale Messlogik für ganze Dateien und lokale Fenster."""
     if not len(x):
         raise EngineError("Keine Audiodaten für Qualitätsanalyse.")
     _check_cancel()

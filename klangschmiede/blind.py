@@ -16,9 +16,9 @@ from .engine import EngineError, analyze
 
 LEVEL_TOLERANCE = 0.3  # LU, tatsächlich gemessene Ausschnittslautheit
 MIN_SONGS = 3
-# 2.6 trennt Bandprofile. Alte Stimmen bleiben erhalten, werden aber
-# nicht als Nachweis für ein neues unabhängiges Bandprofil verwendet.
-PREFERENCE_SCHEMA = ":band-v1"
+# 2.7 speichert die tatsächlich hörbaren Bandstärken je Fensterplan.
+# Frühere Stimmen bleiben getrennt.
+PREFERENCE_SCHEMA = ":window-v1"
 
 
 @dataclass
@@ -51,6 +51,12 @@ def fingerprint(path: str) -> str:
 
 
 def profile_token(candidate) -> int | str:
+    windows = getattr(candidate, "window_strengths", {})
+    if windows:
+        strengths = {}
+        for (key,_,_),p in windows.items():
+            strengths.setdefault(key,set()).add(p)
+        return ";".join(f"{key}={'/'.join(map(str,sorted(values)))}" for key,values in sorted(strengths.items()))
     profile = getattr(candidate, "band_strengths", {})
     return ";".join(f"{key}={value}" for key,value in sorted(profile.items())) if profile else candidate.intensity
 
@@ -67,6 +73,16 @@ def preview_covers_profile(comparison: Comparison, profile, regions) -> bool:
     start, end = comparison.source_start, comparison.source_start + comparison.seconds
     return all(any(min(end,b)-max(start,a) >= min(2.,comparison.seconds,b-a)-1e-6
                    for a,b in regions.get(key, ())) for key in profile)
+
+
+def preview_covers_window_strengths(comparison: Comparison, windows) -> bool:
+    start,end = comparison.source_start,comparison.source_start+comparison.seconds
+    # Jede Band-Stärke-Kombination muss mindestens einmal durch einen
+    # tatsächlich korrigierten Abschnitt im Ausschnitt vertreten sein.
+    required = {(key,p) for (key,_,_),p in windows.items()}
+    audible = {(key,p) for (key,a,b),p in windows.items()
+               if min(end,b)-max(start,a) >= min(2.,comparison.seconds,b-a)-1e-6}
+    return required <= audible
 
 
 def prepare(comparison: Comparison, adaptive=None, shuffle=None) -> BlindSession:
@@ -86,8 +102,10 @@ def prepare(comparison: Comparison, adaptive=None, shuffle=None) -> BlindSession
             regions = getattr(adaptive, "regions", {})
             # Bei echten 2.6-Profilen keine unbestätigten oder im Hörfenster
             # nicht enthaltenen Bandwirkungen als persönliche Wahl speichern.
-            if profile and (c.status != "Messbar wirksamer Hörkandidat"
-                            or not preview_covers_profile(comparison, profile, regions)):
+            windows = getattr(c,"window_strengths",{})
+            covered = (preview_covers_window_strengths(comparison,windows) if windows
+                       else preview_covers_profile(comparison,profile,regions))
+            if profile and (c.status != "Messbar wirksamer Hörkandidat" or not covered):
                 continue
             strengths[c.name] = profile_token(c)
         names = list(strengths)

@@ -64,6 +64,22 @@ class DiagnosticsTest(unittest.TestCase):
         self.assertGreater(np.max(np.abs(x[a:b] - y[a:b])), 0.001)
         np.testing.assert_array_equal(process(x, self.rate, True, True, regions={})[0], x)
 
+    def test_variable_window_strengths_match_single_strength_and_leave_gap_untouched(self):
+        x=self.signal(duration=14,burst=(2,7))
+        y,_=apply_band(x,self.rate,HARSH,windows=((2.,4.,.1),(5.,7.,.3)))
+        y1,_=apply_band(x,self.rate,HARSH,.1,((2.,4.),))
+        y2,_=apply_band(x,self.rate,HARSH,.3,((5.,7.),))
+        rate=self.rate
+        self.assertGreater(np.max(np.abs(y[2*rate:4*rate]-x[2*rate:4*rate])),0.001)
+        self.assertGreater(np.max(np.abs(y[5*rate:7*rate]-x[5*rate:7*rate])),0.001)
+        np.testing.assert_allclose(y[2*rate:4*rate],y1[2*rate:4*rate],atol=2e-7)
+        np.testing.assert_allclose(y[5*rate:7*rate],y2[5*rate:7*rate],atol=2e-7)
+        np.testing.assert_array_equal(y[4*rate:5*rate],x[4*rate:5*rate])
+        np.testing.assert_array_equal(y[:2*rate],x[:2*rate])
+        np.testing.assert_array_equal(y[7*rate:],x[7*rate:])
+        with self.assertRaises(ValueError):
+            apply_band(x,rate,HARSH,windows=((2,4,.1),(3,5,.3)))
+
     def test_invalid_and_cancel(self):
         with self.assertRaises(EngineError):
             inspect_samples(np.array([[np.nan]] * self.rate), self.rate)

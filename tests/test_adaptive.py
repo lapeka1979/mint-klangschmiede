@@ -9,7 +9,8 @@ from unittest.mock import patch
 import numpy as np
 
 from klangschmiede.adaptive import (BASELINE, PEAK_ONLY, build_candidates, evaluate,
-                                   intensities, render_adaptive, combined_settings, band_profiles)
+                                   intensities, render_adaptive, combined_settings, band_profiles,
+                                   evaluate_windows, select_window_plan, planned_settings, WindowCheck)
 from klangschmiede.diagnostics import Diagnosis, Region
 from klangschmiede.comparison import Comparison, ORIGINAL, save_variant
 from klangschmiede.engine import Analysis, EngineError
@@ -122,6 +123,36 @@ class AdaptiveTest(unittest.TestCase):
         reports["20 % · Tiefmitten"]=report(warning=True)
         result=evaluate(fake_comparison(reports),values,enabled,notes,effects,profiles)
         self.assertNotEqual(result.recommended,name)
+
+    def test_window_plan_excludes_ineffective_or_damaged_regions(self):
+        regions = {"tame_highs":((2.,4.),(6.,8.),(10.,12.))}
+        diag = Diagnosis(14,[Region("tame_highs",a,b,9) for a,b in regions["tame_highs"]],
+                         14,12,Analysis(-16,-3,8))
+        with patch("klangschmiede.adaptive.diagnostics.inspect",return_value=diag):
+            variants,values,enabled,notes=build_candidates("test.wav","wav",20)
+        a,b,c = [("tame_highs",x,y) for x,y in regions["tame_highs"]]
+        checks={"10 % · Höhen":{a:WindowCheck(-.3),b:WindowCheck(-.05),c:WindowCheck(-.4,("Stereo",))},
+                "20 % · Höhen":{a:WindowCheck(-.6),b:WindowCheck(-.25),c:WindowCheck(None)}}
+        reports={n:report() for n in variants}
+        result=evaluate_windows(fake_comparison(reports),values,enabled,notes,checks,variants,regions)
+        self.assertIsNone(result.recommended)
+        plan=select_window_plan(result)
+        self.assertEqual(plan,{a:10,b:20})
+        settings=planned_settings(variants,plan)
+        self.assertEqual(settings.dynamic_windows,{"tame_highs":((2.,4.,.1),(6.,8.,.2))})
+        variants["Gezielte Zeitfenster"]=settings
+        values["Gezielte Zeitfenster"]=20
+        reports["Gezielte Zeitfenster"]=report()
+        checks["Gezielte Zeitfenster"]={a:WindowCheck(-.3),b:WindowCheck(-.25),c:WindowCheck(0.)}
+        result=evaluate_windows(fake_comparison(reports),values,enabled,notes,checks,variants,regions)
+        self.assertEqual(result.recommended,"Gezielte Zeitfenster")
+        checks["Gezielte Zeitfenster"][c]=WindowCheck(.25)
+        result=evaluate_windows(fake_comparison(reports),values,enabled,notes,checks,variants,regions)
+        self.assertIsNone(result.recommended)
+        checks["Gezielte Zeitfenster"][c]=WindowCheck(0.)
+        checks["Gezielte Zeitfenster"][b]=WindowCheck(-.05)
+        result=evaluate_windows(fake_comparison(reports),values,enabled,notes,checks,variants,regions)
+        self.assertIsNone(result.recommended)
 
     def test_combination_actual_render_reuses_single_exports(self):
         from klangschmiede import comparison as comp

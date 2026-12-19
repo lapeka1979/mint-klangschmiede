@@ -13,6 +13,7 @@ die Absenkung eine saubere Glocke ohne Phasenverschiebung ist.
 from __future__ import annotations
 
 from dataclasses import dataclass
+import math
 
 import numpy as np
 from scipy import signal
@@ -80,15 +81,44 @@ def band_reduction(x: np.ndarray, sr: int, band: Band, amount: float = 1.0) -> n
 
 
 def apply_band(x: np.ndarray, sr: int, band: Band, amount: float = 1.0,
-               regions: tuple[tuple[float, float], ...] | None = None) -> tuple[np.ndarray, float]:
+               regions: tuple[tuple[float, float], ...] | None = None,
+               windows: tuple[tuple[float, float, float], ...] | None = None) -> tuple[np.ndarray, float]:
     """Wendet ein dynamisches Band an. Gibt (Signal, mittlere Absenkung in dB) zurück."""
-    red_db = band_reduction(x, sr, band, amount)
+    if windows is not None:
+        previous = 0.
+        for start,end,strength in windows:
+            if (not all(math.isfinite(v) for v in (start,end,strength))
+                    or start < previous or end <= start or not 0 <= strength <= 1):
+                raise ValueError("Ungültiges oder überlappendes EQ-Zeitfenster")
+            previous = end
+        # Lineare Stärke auf der dB-Hüllkurve; pro Fenster dieselbe Filterbasis.
+        if not windows:
+            return x, 0.0
+    red_db = band_reduction(x, sr, band, 1.0 if windows is not None else amount)
     if not red_db.any():
         return x, 0.0
     k_frames = 1 - 10 ** (-red_db / 20)  # Anteil des Bandes, der abgezogen wird
     t_frames = (np.arange(len(k_frames)) + 0.5) * FRAME
-    k = np.interp(np.arange(len(x)), t_frames, k_frames).astype(np.float32)
-    if regions is not None:
+    if windows is not None:
+        k = np.zeros(len(x), dtype=np.float32)
+        for start,end,strength in windows:
+            a = max(0, min(len(k), round(start*sr)))
+            b = max(a, min(len(k), round(end*sr)))
+            if b <= a:
+                continue
+            # Interpolation genau wie bei einheitlicher Stärke; keine Filter-
+            # Vorgeschichte neu initialisieren, nur den Anteil im Fenster setzen.
+            frames = 1 - 10 ** (-red_db*strength / 20)
+            k[a:b] = np.interp(np.arange(a,b), t_frames, frames)
+            ramp = min(round(sr*0.05), (b-a)//2)
+            if ramp:
+                k[a:a+ramp] *= np.linspace(0,1,ramp,dtype=np.float32)
+                k[b-ramp:b] *= np.linspace(1,0,ramp,dtype=np.float32)
+        if not k.any():
+            return x, 0.0
+    else:
+        k = np.interp(np.arange(len(x)), t_frames, k_frames).astype(np.float32)
+    if regions is not None and windows is None:
         # Nur innerhalb bestätigter Zeitfenster; 50 ms weiche Flanken innerhalb
         # der Grenzen, keine Absenkung außerhalb (auch kein Release-Überhang).
         gated = np.zeros_like(k)
@@ -108,7 +138,7 @@ def apply_band(x: np.ndarray, sr: int, band: Band, amount: float = 1.0,
     sos = signal.butter(2, [band.low, min(band.high, sr / 2 * 0.95)], "bandpass", fs=sr, output="sos")
     banded = signal.sosfiltfilt(sos, x, axis=0).astype(np.float32)
     y = x - banded * k[:, None]
-    if regions is None:
+    if regions is None and windows is None:
         avg = float(red_db.mean())
     else:
         # Absenkung nach Zeitmaske; nur kleine Blöcke für die Statistik.
@@ -120,12 +150,14 @@ def apply_band(x: np.ndarray, sr: int, band: Band, amount: float = 1.0,
 def process(x: np.ndarray, sr: int, harsh: bool, mud: bool, sibilance: bool = True,
             amount: float = 1.0,
             regions: dict[str, tuple[tuple[float, float], ...]] | None = None,
-            amounts: dict[str, float] | None = None) -> tuple[np.ndarray, dict]:
+            amounts: dict[str, float] | None = None,
+            windows: dict[str, tuple[tuple[float, float, float], ...]] | None = None) -> tuple[np.ndarray, dict]:
     stats = {}
     for flag, band, key in ((mud, MUD, "demud"), (harsh, HARSH, "tame_highs"),
                             (sibilance and harsh, SIBILANCE, "tame_highs")):
         if flag:
             strength = amount if amounts is None else amounts.get(key, 0.)
-            x, avg = apply_band(x, sr, band, strength, None if regions is None else regions.get(key, ()))
+            x, avg = apply_band(x, sr, band, strength, None if regions is None else regions.get(key, ()),
+                                None if windows is None else windows.get(key, ()))
             stats[band.name] = avg
     return x, stats

@@ -1,5 +1,12 @@
 # Änderungsprotokoll
 
+## 2.7.0 – Individuelle Zeitfensterkorrektur
+
+- Alle markierten Fenster gegen die 0-%-Formatreferenz prüfen, mit lokalen Klangschutzregeln; ein Decoderlauf je Export.
+- Kleinste bestätigte Stärke pro Fenster wählen, ineffektive oder auffällige Fenster aus dem gezielten Plan ausschließen.
+- Höchstens einen zusätzlichen variablen Endkandidaten rendern und erneut prüfen; vorhandene Exporte wiederverwenden.
+- Detailbericht je Fenster; Blindtest prüft hörbare Band-Stärke-Kombinationen und trennt frühere Bewertungen.
+
 ## 2.6.0 – Unabhängige Bandkorrekturen
 
 - Tiefmitten und Höhen separat mit mehreren Intensitäten prüfen; unwirksame Einzelkorrekturen nicht kombinieren.

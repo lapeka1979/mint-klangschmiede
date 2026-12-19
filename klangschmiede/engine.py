@@ -69,6 +69,7 @@ class Settings:
     preserve_level: bool = False   # nicht auf einen festen LUFS-Wert zwingen
     dynamic_regions: dict[str, tuple[tuple[float, float], ...]] | None = None  # Zeitmasken für adaptiven EQ
     dynamic_amounts: dict[str, float] | None = None  # unabhängige EQ-Bandstärken
+    dynamic_windows: dict[str, tuple[tuple[float, float, float], ...]] | None = None  # Stärke je Zeitfenster
 
 
 INTELLIGENT_PRESET = "Intelligent"
@@ -476,7 +477,7 @@ def master_file(
             x = match.decode(work_input, s.sample_rate, channels=channels or 2)
             y, stats = dynamics.process(x, s.sample_rate, harsh=s.tame_highs, mud=s.demud,
                                         amount=s.intensity, regions=s.dynamic_regions, amounts=s.dynamic_amounts,
-                                        sibilance=s.dynamic_regions is None)
+                                        sibilance=s.dynamic_regions is None and s.dynamic_windows is None, windows=s.dynamic_windows)
             del x
             if stats and any(v > 0 for v in stats.values()):
                 say("Dynamischer EQ: " + ", ".join(f"{k} Ø −{v:.1f} dB" for k, v in stats.items()), 0.28)

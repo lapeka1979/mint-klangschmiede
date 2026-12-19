@@ -119,6 +119,18 @@ class BlindTest(unittest.TestCase):
         self.assertTrue(self.store.record(session,session.reveal(1)))
         self.assertEqual(self.store.counts("wav"),{"tame_highs=10":1})
 
+    def test_window_profiles_require_each_strength_visible(self):
+        candidate=self.adaptive.candidates[2]
+        candidate.band_strengths={"tame_highs":20}
+        candidate.window_strengths={("tame_highs",2.,4.):10,("tame_highs",40.,42.):20}
+        self.adaptive.candidates=self.adaptive.candidates[:3]
+        with patch("klangschmiede.blind.analyze",return_value=Analysis(-17,-3,5)):
+            with self.assertRaises(EngineError):
+                prepare(self.comparison,self.adaptive)
+            self.comparison.seconds=50
+            session=prepare(self.comparison,self.adaptive,shuffle=lambda x:None)
+        self.assertEqual(session.strengths["10 %"],"tame_highs=10/20")
+
     def test_minimum_evidence_and_no_override_of_quality_warnings(self):
         self.vote("a", 1)
         self.vote("b", 1)

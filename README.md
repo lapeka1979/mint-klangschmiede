@@ -233,6 +233,41 @@ statt nur einer Prozentzahl. Frühere globale und gemeinsame lokale Stimmen
 bleiben lokal gespeichert, werden aber nicht mit 2.6-Bandprofilen vermischt.
 Das Verfahren bleibt eine Messheuristik; keine automatische Klanggarantie.
 
+## Version 2.7 – Individuelle Zeitfenster statt pauschaler Bandstärke
+
+Ab Version 2.7 wird die Wirkung in **jedem** markierten Abschnitt gemessen.
+Für jede EQ-Einzelvariante und die 0-%-Referenz werden die Audiodaten einmal
+dekodiert und anschließend alle Fenster mit derselben spektralen Messlogik
+untersucht. Die Anzahl der vollständigen Test-Exporte wächst dadurch nicht
+mit der Zahl der Zeitfenster.
+
+Ein Zeitfenster zählt nur dann als bestätigt, wenn seine lokale
+Zielbandenergie relativ zur Gesamtsignalenergie um mindestens 0,2 dB sinkt,
+keine lokalen Erhaltungs-/Codec-Warnungen auftreten und der zugrunde
+liegende Einzelkandidat auch die bisherigen globalen Prüfungen erfüllt.
+Die schwächste bestätigte Stärke wird pro Zeitfenster ausgewählt. Ein
+teilweise wirksamer Einzeltest ist kein eigenständiger Hörvorschlag.
+
+Wenn die ausgewählten Fenster nicht genau einer bereits bestätigten
+Variante entsprechen, erzeugt der Assistent höchstens einen zusätzlichen
+Endkandidaten mit variabler Stärke pro Zeitfenster und 50-ms-Flanken.
+Die bisherigen Test-Exporte werden wiederverwendet. Der Endkandidat muss
+an allen angewendeten Fenstern erneut wirksam sein. Alle übrigen markierten
+Fenster dürfen höchstens 0,2 dB vom Format-Referenzwert abweichen und
+keine lokalen Warnungen zeigen. Bei fehlender Bestätigung fällt die
+Empfehlung auf eine vollständig bestätigte Einzelvariante, Pegelschutz oder
+Original zurück. Die normalen Varianten bleiben zum eigenen Anhören
+verfügbar. Kein automatischer Export durch die GUI.
+
+Der Detailbericht zeigt Zeit, Band, getestete Stärke, Messdifferenz und
+Status pro Fenster. Der Blindtest setzt voraus, dass jede gewählte
+Band-Stärke-Kombination wenigstens in einem bestätigten Fenster im
+gemeinsamen Ausschnitt vertreten ist; er kann nicht alle weit auseinander
+liegenden Abschnitte abdecken. Bewertungen werden unter einer neuen
+Schema-Version gespeichert; frühere Bandprofile bleiben getrennt erhalten.
+Es wird keine Klangqualität garantiert: 0,2 dB ist eine technische
+Messschwelle, keine nachgewiesene Hörschwelle.
+
 ## Was es macht
 
 0. **Automatisch einstellen**: analysiert den markierten Song (Frequenzbalance, Bass-Stereo, Dynamik), setzt Häkchen und Regler passend und erklärt im Protokoll, warum. Beim Stapelbetrieb kann jeder Song seine eigene Empfehlung bekommen („Jeden Song automatisch einstellen“).
