@@ -9,7 +9,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        tool: [demucs, audio-separator]
+        tool: [demucs]
     steps:
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg python3-venv
       - name: venv + Installation
@@ -19,7 +19,7 @@ jobs:
           /tmp/venv/bin/pip install -q --upgrade pip
           /tmp/venv/bin/pip install -q torch torchaudio --index-url https://download.pytorch.org/whl/cpu
           if [ "${{ matrix.tool }}" = demucs ]; then
-            /tmp/venv/bin/pip install demucs 2>&1 | tail -5
+            /tmp/venv/bin/pip install demucs numpy soundfile 2>&1 | tail -3
           else
             /tmp/venv/bin/pip install "audio-separator[cpu]" 2>&1 | tail -5
           fi
@@ -31,7 +31,10 @@ jobs:
           cd /tmp
           START=$(date +%s)
           if [ "${{ matrix.tool }}" = demucs ]; then
-            /tmp/venv/bin/python -m demucs -n htdemucs -o /tmp/out /tmp/song.wav 2>&1 | tail -5
+            /tmp/venv/bin/python -m demucs -n htdemucs -o /tmp/out /tmp/song.wav 2>&1 | tail -15
+            echo "--- zweiter Lauf (Modell schon geladen)"
+            S2=$(date +%s); /tmp/venv/bin/python -m demucs -n htdemucs -o /tmp/out /tmp/song.wav >/dev/null 2>&1; echo "Dauer2: $(( $(date +%s) - S2 )) s"
+            du -sh ~/.cache/torch 2>/dev/null
           else
             /tmp/venv/bin/audio-separator /tmp/song.wav --model_filename htdemucs_ft.yaml --output_dir /tmp/out 2>&1 | tail -8 || true
             /tmp/venv/bin/audio-separator /tmp/song.wav --output_dir /tmp/out2 2>&1 | tail -8 || true
