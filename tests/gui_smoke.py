@@ -17,7 +17,7 @@ result = {"ok": False}
 
 def start():
     win = app.props.active_window
-    win.set_default_size(900, 1000)
+    win.set_default_size(1180, 800)
     win.add_files([song])
     win._auto_worker(song)          # Empfehlung (synchron im Test)
     while GLib.MainContext.default().iteration(False):

@@ -130,7 +130,7 @@ class Window(Gtk.ApplicationWindow):
         self.width.add_mark(100, Gtk.PositionType.BOTTOM, None)
         grid2.attach(Gtk.Label(label="Kompression:", xalign=0), 0, 0, 1, 1)
         grid2.attach(self.compression, 1, 0, 1, 1)
-        grid2.attach(Gtk.Label(label="Stereobreite %:", xalign=0), 0, 1, 1, 1)
+        grid2.attach(Gtk.Label(label="Stereobreite:", xalign=0), 0, 1, 1, 1)
         grid2.attach(self.width, 1, 1, 1, 1)
         self.fade = Gtk.SpinButton.new_with_range(0, 15, 0.5)
         self.fade.set_value(0)
@@ -217,9 +217,10 @@ class Window(Gtk.ApplicationWindow):
         self.watch_button = Gtk.Button(label="Ordner wählen …")
         self.watch_button.connect("clicked", self.on_pick_watch)
         watch_box.append(self.watch_button)
-        self.watch_label = Gtk.Label(label="z. B. Downloads – neue Suno-Songs werden automatisch gemastert",
+        self.watch_label = Gtk.Label(label="z. B. Downloads",
                                      xalign=0, ellipsize=3, hexpand=True)
         self.watch_label.add_css_class("dim-label")
+        self.watch_switch.set_tooltip_text("Neue Songs in diesem Ordner werden automatisch gemastert")
         watch_box.append(self.watch_label)
         root.append(watch_box)
         self.watch_folder = os.path.expanduser("~/Downloads") if os.path.isdir(
@@ -245,7 +246,8 @@ class Window(Gtk.ApplicationWindow):
         self.progress = Gtk.ProgressBar(show_text=True, text="Bereit")
         root.append(self.progress)
 
-        self.log = Gtk.TextView(editable=False, monospace=True, wrap_mode=Gtk.WrapMode.WORD_CHAR)
+        self.log = Gtk.TextView(editable=False, monospace=True, wrap_mode=Gtk.WrapMode.WORD_CHAR,
+                                left_margin=8, right_margin=8, top_margin=6, bottom_margin=6)
         log_scroll = Gtk.ScrolledWindow(vexpand=True, min_content_height=180)
         log_scroll.set_child(self.log)
         root.append(log_scroll)

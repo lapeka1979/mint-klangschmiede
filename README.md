@@ -2,6 +2,10 @@
 
 Mastering für Suno-Songs unter Linux Mint, wie Mixea bei DistroKid, nur lokal und kostenlos.
 
+![Klangschmiede](https://raw.githubusercontent.com/lapeka1979/mint-klangschmiede/screenshots/fenster.png)
+
+*(Screenshot wird bei jedem Build automatisch erneuert.)*
+
 ## Was es macht
 
 0. **Automatisch einstellen**: analysiert den markierten Song (Frequenzbalance, Bass-Stereo, Dynamik), setzt Häkchen und Regler passend und erklärt im Protokoll, warum. Beim Stapelbetrieb kann jeder Song seine eigene Empfehlung bekommen („Jeden Song automatisch einstellen“).
