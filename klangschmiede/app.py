@@ -13,6 +13,7 @@ import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Gdk", "4.0")
+gi.require_foreign("cairo")  # für die Frequenzkurve (Paket python3-gi-cairo)
 from gi.repository import Gdk, Gio, GLib, Gtk  # noqa: E402
 
 from . import __version__  # noqa: E402
