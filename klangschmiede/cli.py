@@ -98,13 +98,9 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def auto_settings(path: str, settings):
-    from .advisor import recommend
-    if settings.bypass or settings.intelligent or settings.intensity <= 0:
-        return settings
-    adv = recommend(path, conservative=True)
-    for note in adv.notes:
-        print("  • " + note)
-    return replace(settings, **adv.changes)
+    from .engine import resolve_song_settings
+    return resolve_song_settings(path, settings, auto=True, note=lambda msg: print("  • " + msg))
+
 
 
 def watch(folder: str, settings, auto: bool) -> int:

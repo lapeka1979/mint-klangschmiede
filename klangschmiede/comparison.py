@@ -1,0 +1,141 @@
+"""Vergleich vollständiger Master auf derselben Original-Zeitachse."""
+from __future__ import annotations
+
+import os
+import re
+import shutil
+import tempfile
+from dataclasses import dataclass, replace
+from pathlib import Path
+from typing import Callable
+
+from .engine import (Analysis, Settings, EngineError, FORMAT_ARGS, analyze, duration,
+                     ffmpeg_bin, master_file, _run)
+
+ORIGINAL = "A Original"
+
+
+@dataclass
+class Comparison:
+    source: str
+    clips: dict[str, Path]
+    exports: dict[str, Path]
+    analyses: dict[str, Analysis]
+    full_analyses: dict[str, Analysis]
+    gains: dict[str, float]
+    matched: bool
+    format: str
+    source_start: float
+    seconds: float
+    folder: str
+
+    @property
+    def original(self) -> Path:
+        return self.clips[ORIGINAL]
+
+    @property
+    def master(self) -> Path:
+        return self.clips[next(iter(self.exports))]
+
+    def cleanup(self) -> None:
+        shutil.rmtree(self.folder, ignore_errors=True)
+
+
+def render_comparison(src: str, variants: dict[str, Settings], start_fraction: float = 0.4,
+                      seconds: float = 30, level_match: bool = True,
+                      progress: Callable[[str, float], None] | None = None) -> Comparison:
+    """Einmal vollständig pro Variante rendern, dann alle auf dieselbe Zeit und Lautheit abgleichen."""
+    if not variants or ORIGINAL in variants or seconds <= 0:
+        raise EngineError("Ungültige Vergleichsauswahl.")
+    say = progress or (lambda msg, frac: None)
+    fmt = next(iter(variants.values())).formats
+    fmt = fmt[0] if fmt else "wav"
+    if fmt not in FORMAT_ARGS:
+        raise EngineError("Unbekanntes Ausgabeformat.")
+    folder = tempfile.mkdtemp(prefix="klangschmiede-vergleich-")
+    root = Path(folder)
+    try:
+        exports, offsets = {}, {}
+        full = {ORIGINAL: analyze(src)}
+        original_duration = duration(src)
+        lo, hi = 0.0, original_duration
+        for i, (name, settings) in enumerate(variants.items()):
+            # Indizes statt Profilnamen als Ordnerpfad; Namen dürfen beliebige Texte sein.
+            dest = root if len(variants) == 1 else root / f"variante-{i}"
+            timing = {}
+            def sub(msg, frac, index=i, label=name):
+                say(f"{label}: {msg}", 0.72 * (index + frac) / len(variants))
+            result = master_file(src, str(dest), replace(settings, formats=(fmt,),
+                                 instrumental=False, export_stems=False), sub, timing=timing)
+            path = result[fmt]
+            exports[name] = path
+            offset = timing.get("source_start", 0.0)
+            offsets[name] = offset
+            lo = max(lo, offset)
+            hi = min(hi, offset + duration(str(path)))
+            full[name] = analyze(str(path))
+        available = hi - lo
+        if available <= 0:
+            raise EngineError("Die Varianten haben keinen gemeinsamen hörbaren Zeitbereich.")
+        length = min(seconds, available)
+        start = lo + max(0.0, min(available - length, available * max(0.0, min(1.0, start_fraction))))
+        clips, analyses = {}, {}
+        sources = {ORIGINAL: Path(src), **exports}
+        for i, (name, path) in enumerate(sources.items()):
+            say(f"Ausschnitt: {name}", 0.74 + 0.15 * i / len(sources))
+            clip = root / f"clip-{i}.wav"
+            _run([ffmpeg_bin(), "-hide_banner", "-nostats", "-y",
+                  "-ss", f"{start - offsets.get(name, 0):.6f}", "-i", str(path),
+                  "-t", f"{length:.6f}", "-map", "0:a:0", "-c:a", "pcm_f32le", str(clip)])
+            clips[name] = clip
+            analyses[name] = analyze(str(clip))
+        # Stille ist nicht sinnvoll in LUFS angleichbar. Nie einen leisen Vergleich
+        # durch künstliche Anhebung oder einen Limiter verändern.
+        matched = level_match and all(a.lufs > -70 for a in analyses.values())
+        gains = dict.fromkeys(clips, 0.0)
+        if matched:
+            peak_ceiling = min(-1.0, *(s.true_peak for s in variants.values()))
+            common = min(min(a.lufs, a.lufs + peak_ceiling - a.true_peak)
+                         for a in analyses.values())
+            for i, (name, clip) in enumerate(list(clips.items())):
+                gain = min(0.0, common - analyses[name].lufs)
+                gains[name] = gain
+                if abs(gain) > 0.005:
+                    adjusted = root / f"level-{i}.wav"
+                    _run([ffmpeg_bin(), "-hide_banner", "-nostats", "-y", "-i", str(clip),
+                          "-af", f"volume={gain:.4f}dB", "-c:a", "pcm_f32le", str(adjusted)])
+                    clips[name] = adjusted
+        say("Vergleich bereit", 1.0)
+        return Comparison(src, clips, exports, analyses, full, gains, matched,
+                          fmt, start, length, folder)
+    except BaseException:
+        shutil.rmtree(folder, ignore_errors=True)
+        raise
+
+
+def save_variant(comparison: Comparison, name: str, out_dir: str) -> Path:
+    """Kopiert exakt den vollständigen gehörten Export, ohne vorhandene Dateien zu ersetzen."""
+    if name not in comparison.exports:
+        raise EngineError("Keine Mastering-Variante ausgewählt.")
+    src = comparison.exports[name]
+    folder = Path(out_dir) / "vergleich"
+    folder.mkdir(parents=True, exist_ok=True)
+    label = re.sub(r"[^\w.-]+", "_", name).strip("._") or "Variante"
+    base = f"{Path(comparison.source).stem}_{label}_klangschmiede"
+    fd, temp = tempfile.mkstemp(prefix=".vergleich-", suffix=src.suffix, dir=folder)
+    os.close(fd)
+    partial = Path(temp)
+    try:
+        shutil.copy2(src, partial)
+        # Hardlink aus derselben Zielpartition: atomar und niemals überschreiben.
+        for n in range(1, 10000):
+            suffix = "" if n == 1 else f"_{n}"
+            dest = folder / f"{base}{suffix}{src.suffix}"
+            try:
+                os.link(partial, dest)
+                return dest
+            except FileExistsError:
+                continue
+        raise EngineError("Kein freier Name für die Vergleichsdatei.")
+    finally:
+        partial.unlink(missing_ok=True)

@@ -89,7 +89,7 @@ def start():
         print("Ordner-Erweiterung falsch:", found)
         app.quit()
         return False
-    win.on_build_preview(None)
+    win.on_compare_preview(None)
     GLib.timeout_add(500, check, win, 0)
     return False
 
@@ -101,6 +101,16 @@ def check(win, n):
         win.btn_b.set_active(True)
         win.on_play(None)
         result["ok"] = win.preview is not None and win.preview.master.exists()
+        if len(win.variant_names) < 2:
+            print("Vergleichsvarianten fehlen")
+            result["ok"] = False
+        else:
+            win.compare_select.set_selected(1)
+            win.on_save_variant(None)
+            saved = Path(win.last_out_dir or "")
+            if not saved.is_dir() or not list(saved.glob("*_klangschmiede.*")):
+                print("Vergleichsexport fehlt")
+                result["ok"] = False
         if win.curves is None:
             print("Frequenzkurve fehlt")
             result["ok"] = False

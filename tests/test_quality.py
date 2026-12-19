@@ -81,3 +81,25 @@ class QualityTest(unittest.TestCase):
             self.assertAlmostEqual(len(decode(str(pv.master), 48000)) / 48000, 2, delta=0.05)
         finally:
             pv.cleanup()
+
+    def test_stereo_energy_detects_out_of_phase_signal(self):
+        from klangschmiede import dynamics
+        from klangschmiede.match import average_spectrum
+        sr = 44100
+        t = np.arange(sr * 3) / sr
+        low = 0.1 * np.sin(2 * np.pi * 440 * t)
+        high = 0.2 * np.sin(2 * np.pi * 7000 * t) * ((t > 1) & (t < 1.6))
+        x = np.stack((low + high, low - high), axis=1).astype(np.float32)
+        red = dynamics.band_reduction(x, sr, dynamics.HARSH)
+        self.assertGreater(float(red.max()), 2.0)
+        anti = np.stack((low, -low), axis=1)
+        same = np.stack((low, low), axis=1)
+        np.testing.assert_allclose(average_spectrum(anti, sr)[1],
+                                   average_spectrum(same, sr)[1])
+        self.assertEqual(float(dynamics.band_reduction(x, 8000, dynamics.HARSH).max()), 0)
+
+    def test_peak_guard_on_encoded_mp3(self):
+        s = replace(PRESETS["Dynamic & Punch"], formats=("mp3",),
+                    preserve_level=False, target_lufs=-7, true_peak=-1)
+        out = master_file(str(self.source), str(self.dir / "peak"), s)["mp3"]
+        self.assertLessEqual(analyze(str(out)).true_peak, -0.9)

@@ -18,7 +18,8 @@ from gi.repository import Gdk, Gio, GLib, Gtk  # noqa: E402
 
 from . import __version__  # noqa: E402
 from .engine import (AUDIO_EXT, PRESETS, ORIGINAL_PRESET, Cancelled, EngineError, album_targets, analyze,  # noqa: E402
-                     master_file, render_preview, set_cancel_event)  # noqa: E402
+                     master_file, resolve_song_settings, set_cancel_event)
+from .comparison import ORIGINAL, render_comparison, save_variant  # noqa: E402
 
 APP_ID = "de.lapeka.Klangschmiede"
 CONFIG = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"),
@@ -40,6 +41,10 @@ class Window(Gtk.ApplicationWindow):
         self.preview = None
         self.players: dict[str, Gtk.MediaFile] = {}
         self.curves = None
+        self.comparison_curves = {}
+        self.active_player = None
+        self.variant_names = []
+        self.closing = False
         self.connect("close-request", self.on_close)
 
         header = Gtk.HeaderBar()
@@ -232,6 +237,30 @@ class Window(Gtk.ApplicationWindow):
             w.set_sensitive(False)
             pv.append(w)
         root.append(pv)
+        compare_row = Gtk.Box(spacing=6)
+        self.compare_presets = [name for name in PRESETS if name != REF_PRESET]
+        self.compare_profile = Gtk.DropDown.new_from_strings(self.compare_presets)
+        self.compare_profile.set_selected(self.compare_presets.index("Studio Master"))
+        self.compare_profile.set_hexpand(True)
+        self.compare_profile.set_tooltip_text("Zusätzliches Profil: Original, aktuelle Einstellung und Intelligent vergleichen")
+        self.compare_build = Gtk.Button(label="Varianten vergleichen")
+        self.compare_build.connect("clicked", self.on_compare_preview)
+        compare_row.append(self.compare_build)
+        compare_row.append(self.compare_profile)
+        root.append(compare_row)
+        choose_row = Gtk.Box(spacing=6)
+        choose_row.append(Gtk.Label(label="B:"))
+        self.compare_select = Gtk.DropDown.new_from_strings([])
+        self.compare_select.set_hexpand(True)
+        self.compare_select.set_sensitive(False)
+        self.compare_select.connect("notify::selected", self.on_variant_selected)
+        choose_row.append(self.compare_select)
+        self.save_variant_button = Gtk.Button(label="B speichern")
+        self.save_variant_button.set_tooltip_text("Speichert den vollständigen Export der gewählten Variante, nicht den angeglichenen Ausschnitt")
+        self.save_variant_button.set_sensitive(False)
+        self.save_variant_button.connect("clicked", self.on_save_variant)
+        choose_row.append(self.save_variant_button)
+        root.append(choose_row)
         pv2 = Gtk.Box(spacing=12)
         self.cb_level = Gtk.CheckButton(label="Gleich laut vergleichen", active=True)
         self.cb_level.set_tooltip_text("Sonst klingt der Master nur deshalb besser, weil er lauter ist")
@@ -610,9 +639,16 @@ class Window(Gtk.ApplicationWindow):
         for m in self.players.values():
             m.pause()
         self.players = {}
+        self.active_player = None
         self.play.set_icon_name("media-playback-start-symbolic")
 
     def on_build_preview(self, _b) -> None:
+        self._start_preview(multiple=False)
+
+    def on_compare_preview(self, _b) -> None:
+        self._start_preview(multiple=True)
+
+    def _start_preview(self, multiple: bool) -> None:
         src = self._selected_file()
         if not src:
             self.write("Bitte zuerst einen Song hinzufügen.")
@@ -623,51 +659,125 @@ class Window(Gtk.ApplicationWindow):
         if settings.reference is None and self.preset_name() == REF_PRESET:
             self.write("Bitte einen Referenzsong wählen.")
             return
+        variants = {f"Aktuell: {self.preset_name()}": settings}
+        if multiple:
+            chosen = self.compare_presets[self.compare_profile.get_selected()]
+            for name in dict.fromkeys(("Intelligent", chosen)):
+                preset = replace(PRESETS[name], formats=settings.formats)
+                if preset not in variants.values():
+                    variants[name] = preset
         self._stop_players()
-        for w in (self.btn_a, self.btn_b, self.play, self.pv_build):
+        for w in (self.btn_a, self.btn_b, self.play, self.pv_build, self.compare_build,
+                  self.compare_select, self.save_variant_button):
             w.set_sensitive(False)
-        self._run_background(self._preview_worker, src, settings,
-                             self.pv_pos.get_value() / 100, self.cb_level.get_active())
+        self._run_background(self._preview_worker, src, variants,
+                             self.pv_pos.get_value() / 100, self.cb_level.get_active(),
+                             self.cb_auto_batch.get_active(),
+                             list(self.files) if self.cb_album.get_active() else [])
 
-    def _preview_worker(self, src, settings, start, level) -> None:
+    def _preview_worker(self, src, variants, start, level, auto=False, album_files=None) -> None:
+        comparison = None
         def progress(msg, frac):
             self._ui(self.progress.set_fraction, frac)
             self._ui(self.progress.set_text, f"Vorschau: {msg}")
         try:
-            pv = render_preview(src, settings, start_fraction=start, level_match=level,
-                                progress=progress)
-            curves = None
+            effective = {}
+            for name, settings in variants.items():
+                targets = {}
+                if album_files and len(album_files) > 1:
+                    try:
+                        targets = album_targets(album_files, settings)
+                    except Cancelled:
+                        raise
+                    except EngineError as e:
+                        self._ui(self.write, f"Album-Messung fehlgeschlagen, normaler Modus: {e}")
+                effective[name] = resolve_song_settings(src, settings, auto, targets)
+            comparison = render_comparison(src, effective, start_fraction=start,
+                                           level_match=level, progress=progress)
+            curves = {}
             try:
                 from .match import spectrum_curve
-                f, a = spectrum_curve(str(pv.original), settings.sample_rate)
-                _, b = spectrum_curve(str(pv.master), settings.sample_rate)
-                curves = (f, a, b)
-            except Exception as e:  # Kurve ist nur Zugabe
+                f, a = spectrum_curve(str(comparison.original))
+                for name in comparison.exports:
+                    _, b = spectrum_curve(str(comparison.clips[name]))
+                    curves[name] = (f, a, b)
+            except Exception as e:
                 self._ui(self.write, f"Frequenzkurve nicht verfügbar: {e}")
-            self._ui(self._preview_ready, pv, Path(src).name, level, curves)
-        except EngineError as e:
+            if self.closing:
+                return
+            self._ui(self._preview_ready, comparison, curves)
+            comparison = None  # Eigentum an UI übergeben
+        except Cancelled:
+            self._ui(self.write, "Vorschau abgebrochen.")
+        except Exception as e:
             self._ui(self.write, f"Vorschau fehlgeschlagen: {e}")
-            self._ui(self.pv_build.set_sensitive, True)
-        self._ui(self._finish, "Bereit")
+        finally:
+            if comparison:
+                comparison.cleanup()
+            self._ui(self._finish, "Bereit")
 
-    def _preview_ready(self, pv, name, level, curves=None) -> None:
-        self.curves = curves
-        self.curve_area.queue_draw()
+    def _preview_ready(self, comparison, curves) -> None:
+        if self.closing:
+            comparison.cleanup()
+            return
+        self._stop_players()
         if self.preview:
             self.preview.cleanup()
-        self.preview = pv
-        self.players = {"A": Gtk.MediaFile.new_for_filename(str(pv.original)),
-                        "B": Gtk.MediaFile.new_for_filename(str(pv.master))}
+        self.preview = comparison
+        self.comparison_curves = curves
+        self.variant_names = list(comparison.exports)
+        self.compare_select.set_model(Gtk.StringList.new(self.variant_names))
+        self.compare_select.set_selected(0)
+        self.players = {name: Gtk.MediaFile.new_for_filename(str(path))
+                        for name, path in comparison.clips.items()}
         for m in self.players.values():
             m.set_loop(True)
-        for w in (self.btn_a, self.btn_b, self.play, self.pv_build):
+        self.active_player = self._active()
+        for w in (self.btn_a, self.btn_b, self.play, self.pv_build, self.compare_build,
+                  self.compare_select, self.save_variant_button):
             w.set_sensitive(True)
-        hint = "  (zum Vergleich gleich laut abgespielt)" if level else ""
-        self.pv_info.set_text(f"{name}\nvorher:  {pv.before.text()}\n"
-                              f"nachher: {pv.after.text()}{hint}")
+        self._update_comparison()
 
-    def _active(self) -> str:
-        return "A" if self.btn_a.get_active() else "B"
+    def _selected_variant(self):
+        index = self.compare_select.get_selected()
+        return self.variant_names[index] if index < len(self.variant_names) else None
+
+    def _active(self):
+        return ORIGINAL if self.btn_a.get_active() else self._selected_variant()
+
+    def _update_comparison(self):
+        pv = self.preview
+        name = self._selected_variant()
+        if not pv or not name:
+            return
+        self.curves = self.comparison_curves.get(name)
+        self.curve_area.queue_draw()
+        hint = "Alle Varianten gleich laut (nur Wiedergabe)." if pv.matched else "Originalpegel (keine Lautheitsangleichung)."
+        self.pv_info.set_text(
+            f"{Path(pv.source).name} · {pv.format.upper()} · ab {pv.source_start:.1f} s\n"
+            f"Original (ganzer Song): {pv.full_analyses[ORIGINAL].text()}\n"
+            f"{name}: {pv.full_analyses[name].text()}\n{hint}")
+
+    def on_variant_selected(self, *_args):
+        if not self.players:
+            return
+        self._update_comparison()
+        self._switch_player()
+
+    def on_save_variant(self, _b):
+        if self.busy or not self.players or not self.preview:
+            return
+        name = self._selected_variant()
+        if not name:
+            return
+        folder = self.out_dir or str(Path(self.preview.source).parent / "klangschmiede")
+        try:
+            dest = save_variant(self.preview, name, folder)
+            self.last_out_dir = str(dest.parent)
+            self.open_result.set_sensitive(True)
+            self.write(f"✔ Vergleichsvariante gespeichert: {dest}")
+        except (EngineError, OSError) as e:
+            self.write(f"Variante konnte nicht gespeichert werden: {e}")
 
     def on_play(self, _b) -> None:
         m = self.players.get(self._active())
@@ -680,19 +790,24 @@ class Window(Gtk.ApplicationWindow):
             m.play()
             self.play.set_icon_name("media-playback-pause-symbolic")
 
-    def on_ab(self, _b) -> None:
-        """Wechselt A/B an derselben Stelle im Ausschnitt."""
-        if not self.players:
-            return
+    def _switch_player(self):
         now = self._active()
+        if now == self.active_player or now not in self.players:
+            return
         target = self.players[now]
-        other = self.players["B" if now == "A" else "A"]
-        playing = other.get_playing()
-        ts = other.get_timestamp()
-        other.pause()
-        target.seek(ts)
-        if playing:
-            target.play()
+        other = self.players.get(self.active_player)
+        if other:
+            playing = other.get_playing()
+            ts = other.get_timestamp()
+            other.pause()
+            target.seek(ts)
+            if playing:
+                target.play()
+        self.active_player = now
+
+    def on_ab(self, _b):
+        """Wechselt A/B an derselben Stelle im Ausschnitt."""
+        self._switch_player()
 
     def on_key(self, _ctrl, keyval, _code, _state) -> bool:
         if not self.players:
@@ -902,6 +1017,8 @@ class Window(Gtk.ApplicationWindow):
             pass
 
     def on_close(self, *_args) -> bool:
+        self.closing = True
+        self.cancel_event.set()
         self.save_settings()
         self._stop_players()
         if self.preview:
@@ -913,6 +1030,9 @@ class Window(Gtk.ApplicationWindow):
         self.busy = True
         self.cancel_event.clear()
         self.start.set_sensitive(False)
+        self.compare_build.set_sensitive(False)
+        self.pv_build.set_sensitive(False)
+        self.save_variant_button.set_sensitive(False)
         self.cancel.set_sensitive(True)
 
         def runner():
@@ -932,6 +1052,8 @@ class Window(Gtk.ApplicationWindow):
         self.start.set_sensitive(True)
         self.cancel.set_sensitive(False)
         self.pv_build.set_sensitive(True)
+        self.compare_build.set_sensitive(True)
+        self.save_variant_button.set_sensitive(bool(self.players))
         self.progress.set_text(text)
 
     def _analyze_worker(self, files) -> None:
@@ -971,15 +1093,8 @@ class Window(Gtk.ApplicationWindow):
             self._ui(self.set_status, f, "⏳ läuft …")
             try:
                 before = analyze(f)
-                song_settings = settings
-                if auto and not (settings.intelligent or settings.bypass or settings.intensity <= 0):
-                    progress("automatische Empfehlung …", 0.02)
-                    from .advisor import recommend
-                    adv = recommend(f, conservative=True)
-                    song_settings = replace(settings, **adv.changes)
-                    self._ui(self.write, f"• {name}: " + " ".join(adv.notes))
-                if f in targets:
-                    song_settings = replace(song_settings, target_lufs=targets[f], preserve_level=False)
+                song_settings = resolve_song_settings(f, settings, auto, targets,
+                    lambda msg: self._ui(self.write, f"• {name}: {msg}"))
                 outs = master_file(f, out_dir, song_settings, progress)
                 first = next(iter(outs.values()))
                 after = analyze(str(first))

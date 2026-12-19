@@ -38,6 +38,28 @@ Das dauert länger als bisher, berücksichtigt aber die tatsächliche Verarbeitu
 und den Codec. Beim Export werden die Messwerte und mögliche True-Peak- oder
 Lautheitsumfang-Abweichungen angezeigt. Diese Messungen sind keine Hörbewertung.
 
+## Version 2.1 – Hörvergleich
+
+Im Bereich **Vorhören** rendert „Vorschau erstellen“ die aktuelle Einstellung,
+„Varianten vergleichen“ zusätzlich Intelligent und ein frei wählbares Profil
+(identische Einstellungen werden nur einmal gerendert). A ist das Original,
+B wählt eine der fertigen Varianten. Beim Umschalten bleibt die Abspielposition
+erhalten. Der Vergleich benutzt denselben Original-Zeitbereich, auch wenn ein
+Master führende oder nachlaufende Stille entfernt hat. Lautheitsangleichung
+ist optional und beeinflusst nur die Vergleichswiedergabe, niemals den Export.
+
+Mit **B speichern** wird der vollständige, bereits gerenderte Export im ersten
+ausgewählten Ausgabeformat in den Unterordner `vergleich` des Zielordners
+kopiert. Vorherige Vergleichsdaten bleiben erhalten; bei Namenskollisionen
+wird ein neuer Name gewählt. Auto- und Album-Einstellungen werden für die
+Vorschau genauso berechnet wie für den Stapel-Export.
+
+Stereo-Frequenzmessungen berücksichtigen nun die Energie aller Kanäle. Beim
+dynamikgeschützten Export werden nach der Kodierung auftretende Spitzenpegel
+bei Bedarf mit bis zu drei erneuten Exportversuchen aus dem Float-Master
+korrigiert. Diese nutzen ausschließlich konstante Pegelabsenkung; der
+Originalmodus bleibt unberührt.
+
 ## Was es macht
 
 0. **Automatisch einstellen**: analysiert den markierten Song (Frequenzbalance, Bass-Stereo, Dynamik), setzt Häkchen und Regler passend und erklärt im Protokoll, warum. Beim Stapelbetrieb kann jeder Song seine eigene Empfehlung bekommen („Jeden Song automatisch einstellen“).

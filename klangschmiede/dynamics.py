@@ -43,7 +43,7 @@ def _env_db(x: np.ndarray) -> np.ndarray:
     n = len(x) // FRAME
     if n == 0:
         return np.array([-120.0])
-    frames = x[: n * FRAME].reshape(n, FRAME)
+    frames = x[: n * FRAME].reshape(n, -1)
     return 10 * np.log10(np.mean(frames ** 2, axis=1) + 1e-12)
 
 
@@ -63,10 +63,15 @@ def _smooth(gain_db: np.ndarray, sr: int, attack_ms: float, release_ms: float) -
 
 def band_reduction(x: np.ndarray, sr: int, band: Band, amount: float = 1.0) -> np.ndarray:
     """Absenkung in dB je Frame (>= 0)."""
-    mono = x.mean(axis=1)
-    sos = signal.butter(2, [band.low, min(band.high, sr / 2 * 0.95)], "bandpass", fs=sr, output="sos")
-    rel = _env_db(signal.sosfilt(sos, mono)) - _env_db(mono)
-    active = _env_db(mono) > -60  # Stille nicht bewerten
+    upper = min(band.high, sr / 2 * 0.95)
+    if upper <= band.low:
+        return np.zeros(max(1, len(x) // FRAME))
+    sos = signal.butter(2, [band.low, upper], "bandpass", fs=sr, output="sos")
+    # Leistung beider Kanäle gemeinsam auswerten, nicht vorher zu Mono
+    # summieren: gegenphasige Frequenzen dürfen nicht verschwinden.
+    total_db = _env_db(x)
+    rel = _env_db(signal.sosfilt(sos, x, axis=0)) - total_db
+    active = total_db > -60  # Stille nicht bewerten
     normal = np.median(rel[active]) if active.any() else 0.0
     excess = rel - normal - band.margin_db
     red = np.clip(excess * (1 - 1 / band.ratio), 0, band.max_cut_db) * amount

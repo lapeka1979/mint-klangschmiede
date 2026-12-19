@@ -34,9 +34,12 @@ def encode_wav(data: np.ndarray, path: str, sample_rate: int) -> None:
 
 
 def average_spectrum(x: np.ndarray, sample_rate: int) -> tuple[np.ndarray, np.ndarray]:
-    mono = x.mean(axis=1)
-    freqs, psd = signal.welch(mono, fs=sample_rate, nperseg=8192, noverlap=4096)
-    return freqs, 10 * np.log10(psd + 1e-20)
+    window = min(8192, len(x))
+    if window < 1:
+        raise EngineError("Keine Audiodaten für Frequenzanalyse.")
+    freqs, psd = signal.welch(x, fs=sample_rate, nperseg=window, noverlap=window // 2,
+                              nfft=8192, axis=0)
+    return freqs, 10 * np.log10(psd.mean(axis=1) + 1e-20)
 
 
 def smooth_octave(freqs: np.ndarray, db: np.ndarray, fraction: float = 3.0) -> np.ndarray:
@@ -88,7 +91,8 @@ def match_to_reference(src: str, ref: str, out_wav: str, strength: float = 0.7,
 def spectrum_curve(path: str, sample_rate: int = 44100,
                    points: int = 160) -> tuple[np.ndarray, np.ndarray]:
     """Frequenzgang zum Anzeigen: 20 Hz–20 kHz, logarithmisch, 1/6 Oktave geglättet (dB)."""
-    x = decode(path, sample_rate)
+    from .engine import native_channels
+    x = decode(path, sample_rate, channels=native_channels(path) or 2)
     freqs, db = average_spectrum(x, sample_rate)
     grid = np.geomspace(20, 20000, points)
     out = np.empty(points)

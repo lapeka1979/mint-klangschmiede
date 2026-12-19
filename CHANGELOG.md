@@ -1,5 +1,16 @@
 # Änderungsprotokoll
 
+## 2.1.0 – Hörvergleich
+
+- Vergleich der aktuellen Einstellung, Intelligent und eines wählbaren Profils in GTK.
+- Gemeinsame Original-Zeitachse auch bei entferntem Vor-/Nachlauf.
+- Gemeinsamer Abhörpegel ohne zusätzliche Kompression; Originalpegel bei nicht messbarer Stille.
+- Gewählte B-Variante als vollständigen, exakt gerenderten Export speichern, ohne bestehende Dateien zu überschreiben.
+- Vorschau und Stapel verwenden dieselben Auto-/Album-Einstellungen.
+- Dynamischer EQ und Spektrumanzeige berücksichtigen die Energie aller Kanäle statt einer Mono-Summe.
+- Dynamikgeschützter Export korrigiert Codec-Spitzenpegel bei Bedarf durch konstante Absenkung vom Float-Master.
+- Zusätzliche Regressionstests für Vergleich, Abbruch, Stereo-Energie und sicheren Export.
+
 ## 2.0.0 – Quality First (Entwicklung)
 
 - Intelligent als vorsichtiger Standard, Originalgetreu als vollständiger DSP-Bypass.

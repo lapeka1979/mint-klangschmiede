@@ -388,58 +388,12 @@ def render_preview(
     level_match: bool = True,
     progress: Callable[[str, float], None] | None = None,
 ) -> Preview:
-    """Erzeugt einen kurzen A/B-Ausschnitt: Original und Master.
-
-    Mit level_match wird das Original auf dieselbe Lautheit gebracht wie der
-    Master, damit man den Klang vergleicht und nicht nur „lauter = besser“ hört.
-    """
-    say = progress or (lambda msg, frac: None)
-    ff = ffmpeg_bin()
-    folder = tempfile.mkdtemp(prefix="klangschmiede-vorschau-")
-    try:
-        # Erst den vollständigen Song im gewählten Exportformat mastern.
-        # Die Analyse/dynamische Verarbeitung muss dem echten Export entsprechen.
-        fmt = settings.formats[0] if settings.formats else "wav"
-        timing = {}
-        def sub(msg, frac):
-            say(msg, 0.05 + 0.75 * frac)
-        outs = master_file(src, folder, replace(settings, formats=(fmt,), instrumental=False,
-                                                export_stems=False), sub, timing=timing)
-        rendered = outs[fmt]
-        offset = timing.get("source_start", 0.0)
-        total = min(duration(str(rendered)), max(0.0, duration(src) - offset))
-        seconds = min(seconds, total) if total > 0 else seconds
-        start = max(0.0, min(total - seconds, total * start_fraction)) if total > 0 else 0.0
-        say(f"A/B-Ausschnitt aus Export ({fmt.upper()}) …", 0.82)
-        clip = os.path.join(folder, "ausschnitt.wav")
-        master = Path(folder) / "B_export.wav"
-        for source, dest, pos in ((src, clip, start + offset), (str(rendered), str(master), start)):
-            _run([ff, "-hide_banner", "-nostats", "-y", "-ss", f"{pos:.6f}", "-i", source,
-                  "-t", f"{seconds:.6f}", "-map", "0:a:0", "-c:a", "pcm_f32le", dest])
-        after = analyze(str(master))
-        before = analyze(clip)
-
-        original = Path(clip)
-        if level_match:
-            # Gemeinsamer Pegel ohne Limiter: Original nur so weit anheben, wie
-            # sein Peak es erlaubt, den Master bei Bedarf auf dasselbe Niveau absenken.
-            say("Lautstärken werden angeglichen …", 0.9)
-            headroom = settings.true_peak - before.true_peak
-            common = min(after.lufs, before.lufs, before.lufs + headroom,
-                         after.lufs + settings.true_peak - after.true_peak)
-            original = Path(folder) / "A_original.wav"
-            _run([ff, "-hide_banner", "-nostats", "-y", "-i", clip,
-                  "-af", f"volume={common - before.lufs:.2f}dB", "-c:a", "pcm_f32le", str(original)])
-            if abs(after.lufs - common) > 0.01:
-                quiet = Path(folder) / "B_master.wav"
-                _run([ff, "-hide_banner", "-nostats", "-y", "-i", str(master),
-                      "-af", f"volume={common - after.lufs:.2f}dB", "-c:a", "pcm_f32le", str(quiet)])
-                master = quiet
-        say("Vorschau bereit", 1.0)
-        return Preview(original, master, before, after, folder)
-    except Exception:
-        shutil.rmtree(folder, ignore_errors=True)
-        raise
+    """Erzeugt einen zeit- und lautheitsgleichen Ausschnitt aus dem tatsächlichen Export."""
+    from .comparison import ORIGINAL, render_comparison
+    comparison = render_comparison(src, {"B Master": settings}, start_fraction, seconds,
+                                   level_match, progress)
+    return Preview(comparison.original, comparison.master, comparison.analyses[ORIGINAL],
+                   comparison.analyses["B Master"], comparison.folder)
 
 
 def master_file(
@@ -616,6 +570,24 @@ def export_audio(src, master, out_dir, s, say, out_stem=None, meta_src=None, byp
                   "-map", "0:a:0", "-map_metadata", "1", *filters, *args, str(partial)])
             if not bypass:
                 measured = analyze(str(partial))
+                if s.preserve_dynamics:
+                    # Lossy codecs can create new intersample peaks. Re-encode
+                    # from the float master with constant attenuation, never
+                    # recompress the already encoded file or insert a limiter.
+                    attenuation = 0.0
+                    for _ in range(3):
+                        overshoot = measured.true_peak - s.true_peak
+                        if overshoot <= 0.05:
+                            break
+                        attenuation -= overshoot + 0.15
+                        say(f"{fmt.upper()}: Codec-Spitzenpegel, korrigiere {attenuation:+.2f} dB",
+                            0.85 + 0.13 * i / max(1, len(outputs)))
+                        safe_filters = _filters(fade, f"volume={attenuation:.4f}dB",
+                                                FORMAT_FILTER.get(fmt))
+                        _run([ff, "-hide_banner", "-nostats", "-y", "-i", str(master),
+                              "-i", meta_src or src, "-map", "0:a:0", "-map_metadata", "1",
+                              *safe_filters, *args, str(partial)])
+                        measured = analyze(str(partial))
                 say(f"{fmt.upper()}: {measured.text()}", 0.85 + 0.13 * (i + 1) / max(1, len(outputs)))
                 if before.lra - measured.lra > 2:
                     say(f"Hinweis: Lautheitsumfang um {before.lra - measured.lra:.1f} LU reduziert.",
@@ -626,6 +598,22 @@ def export_audio(src, master, out_dir, s, say, out_stem=None, meta_src=None, byp
         finally:
             partial.unlink(missing_ok=True)
     return outputs
+
+
+def resolve_song_settings(path: str, settings: Settings, auto: bool = False,
+                          targets: dict[str, float] | None = None,
+                          note: Callable[[str], None] | None = None) -> Settings:
+    """Identische effektive Einstellungen für Preview und Stapel-Export."""
+    chosen = settings
+    if auto and not (settings.intelligent or settings.bypass or settings.intensity <= 0):
+        from .advisor import recommend
+        advice = recommend(path, conservative=True)
+        chosen = replace(settings, **advice.changes)
+        if note:
+            note(" ".join(advice.notes))
+    if targets and path in targets and not (chosen.bypass or chosen.intensity <= 0):
+        chosen = replace(chosen, target_lufs=targets[path], preserve_level=False)
+    return chosen
 
 
 ALBUM_MAX_SPREAD = 3.0  # LU: so weit dürfen Songs im Album vom Ziel abweichen
