@@ -1,0 +1,41 @@
+name: Stem-Experiment
+on:
+  push:
+    branches: [stems-experiment]
+jobs:
+  try:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        tool: [demucs, audio-separator]
+    steps:
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg python3-venv
+      - name: venv + Installation
+        run: |
+          /usr/bin/python3 --version
+          /usr/bin/python3 -m venv /tmp/venv
+          /tmp/venv/bin/pip install -q --upgrade pip
+          /tmp/venv/bin/pip install -q torch torchaudio --index-url https://download.pytorch.org/whl/cpu
+          if [ "${{ matrix.tool }}" = demucs ]; then
+            /tmp/venv/bin/pip install demucs 2>&1 | tail -5
+          else
+            /tmp/venv/bin/pip install "audio-separator[cpu]" 2>&1 | tail -5
+          fi
+          /tmp/venv/bin/pip list 2>/dev/null | grep -iE "torch|demucs|separator|onnx|numpy"
+          du -sh /tmp/venv
+      - name: Trennung testen
+        run: |
+          ffmpeg -loglevel error -f lavfi -i "aevalsrc='0.3*sin(2*PI*110*t)+0.2*sin(2*PI*440*t)*gt(sin(2*PI*2*t),0)':d=20" -ac 2 -ar 44100 /tmp/song.wav
+          cd /tmp
+          START=$(date +%s)
+          if [ "${{ matrix.tool }}" = demucs ]; then
+            /tmp/venv/bin/python -m demucs -n htdemucs -o /tmp/out /tmp/song.wav 2>&1 | tail -5
+          else
+            /tmp/venv/bin/audio-separator /tmp/song.wav --model_filename htdemucs_ft.yaml --output_dir /tmp/out 2>&1 | tail -8 || true
+            /tmp/venv/bin/audio-separator /tmp/song.wav --output_dir /tmp/out2 2>&1 | tail -8 || true
+          fi
+          echo "Dauer: $(( $(date +%s) - START )) s für 20 s Audio"
+          find /tmp/out* -type f | head -20
+          nproc
