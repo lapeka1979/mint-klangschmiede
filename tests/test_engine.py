@@ -72,6 +72,13 @@ class EngineTest(unittest.TestCase):
             pv.cleanup()
         self.assertFalse(Path(pv.folder).exists())
 
+    def test_frequenzkurve(self):
+        from klangschmiede.match import spectrum_curve
+        f, db = spectrum_curve(str(self.song))
+        self.assertEqual(len(f), len(db))
+        self.assertAlmostEqual(f[0], 20, delta=0.1)
+        self.assertTrue((db == db).all())  # keine NaN
+
 
 if __name__ == "__main__":
     unittest.main()

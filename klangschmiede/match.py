@@ -91,3 +91,17 @@ def match_to_reference(src: str, ref: str, out_wav: str, strength: float = 0.7,
         out *= 0.99 / peak
     encode_wav(out, out_wav, sample_rate)
     return diff_db
+
+
+def spectrum_curve(path: str, sample_rate: int = 44100,
+                   points: int = 160) -> tuple[np.ndarray, np.ndarray]:
+    """Frequenzgang zum Anzeigen: 20 Hz–20 kHz, logarithmisch, 1/6 Oktave geglättet (dB)."""
+    x = decode(path, sample_rate)
+    freqs, db = average_spectrum(x, sample_rate)
+    grid = np.geomspace(20, 20000, points)
+    out = np.empty(points)
+    factor = 2 ** (1 / 12)
+    for i, f in enumerate(grid):
+        mask = (freqs >= f / factor) & (freqs <= f * factor)
+        out[i] = db[mask].mean() if mask.any() else np.interp(f, freqs, db)
+    return grid, out

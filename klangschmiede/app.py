@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import json
+import math
+import os
 import threading
 from dataclasses import replace
 from pathlib import Path
@@ -16,6 +19,8 @@ from . import __version__  # noqa: E402
 from .engine import AUDIO_EXT, PRESETS, EngineError, analyze, master_file, render_preview  # noqa: E402
 
 APP_ID = "de.lapeka.Klangschmiede"
+CONFIG = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"),
+                      "mint-klangschmiede", "einstellungen.json")
 REF_PRESET = "Referenzsong angleichen"
 
 
@@ -29,6 +34,7 @@ class Window(Gtk.ApplicationWindow):
         self.busy = False
         self.preview = None
         self.players: dict[str, Gtk.MediaFile] = {}
+        self.curves = None
         self.connect("close-request", self.on_close)
 
         header = Gtk.HeaderBar()
@@ -140,6 +146,9 @@ class Window(Gtk.ApplicationWindow):
         self.pv_info = Gtk.Label(label="Tipp: Leertaste spielt ab, Taste A/B wechselt.", xalign=0, wrap=True)
         self.pv_info.add_css_class("dim-label")
         root.append(self.pv_info)
+        self.curve_area = Gtk.DrawingArea(content_height=170, hexpand=True)
+        self.curve_area.set_draw_func(self.draw_curves)
+        root.append(self.curve_area)
         keys = Gtk.EventControllerKey()
         keys.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
         keys.connect("key-pressed", self.on_key)
@@ -175,6 +184,7 @@ class Window(Gtk.ApplicationWindow):
         root.append(log_scroll)
 
         self.on_preset()
+        self.load_settings()
 
     # ---------------------------------------------------------------- helpers
     @staticmethod
@@ -341,13 +351,23 @@ class Window(Gtk.ApplicationWindow):
         try:
             pv = render_preview(src, settings, start_fraction=start, level_match=level,
                                 progress=progress)
-            self._ui(self._preview_ready, pv, Path(src).name, level)
+            curves = None
+            try:
+                from .match import spectrum_curve
+                f, a = spectrum_curve(str(pv.original), settings.sample_rate)
+                _, b = spectrum_curve(str(pv.master), settings.sample_rate)
+                curves = (f, a, b)
+            except Exception as e:  # Kurve ist nur Zugabe
+                self._ui(self.write, f"Frequenzkurve nicht verfügbar: {e}")
+            self._ui(self._preview_ready, pv, Path(src).name, level, curves)
         except EngineError as e:
             self._ui(self.write, f"Vorschau fehlgeschlagen: {e}")
             self._ui(self.pv_build.set_sensitive, True)
         self._ui(self._finish, "Bereit")
 
-    def _preview_ready(self, pv, name, level) -> None:
+    def _preview_ready(self, pv, name, level, curves=None) -> None:
+        self.curves = curves
+        self.curve_area.queue_draw()
         if self.preview:
             self.preview.cleanup()
         self.preview = pv
@@ -403,7 +423,95 @@ class Window(Gtk.ApplicationWindow):
             return True
         return False
 
+    def draw_curves(self, _area, cr, w, h) -> None:
+        cr.set_source_rgb(0.12, 0.14, 0.18)
+        cr.rectangle(0, 0, w, h)
+        cr.fill()
+        cr.select_font_face("Sans")
+        cr.set_font_size(10)
+        if not self.curves:
+            cr.set_source_rgb(0.6, 0.62, 0.66)
+            cr.move_to(12, h / 2)
+            cr.show_text("Frequenzkurve vorher/nachher erscheint nach „Vorschau erstellen“.")
+            return
+        freqs, a, b = self.curves
+        pad_l, pad_b = 6, 16
+        top = max(float(a.max()), float(b.max())) + 3
+        span = 54.0
+
+        def x(f):
+            return pad_l + (w - pad_l - 6) * math.log10(f / 20) / 3
+
+        def y(d):
+            return 6 + (h - pad_b - 6) * min(1.0, max(0.0, (top - d) / span))
+
+        cr.set_line_width(1)
+        for f, lbl in ((50, "50"), (100, "100"), (200, "200"), (500, "500"), (1000, "1k"),
+                       (2000, "2k"), (5000, "5k"), (10000, "10k")):
+            cr.set_source_rgba(1, 1, 1, 0.08)
+            cr.move_to(x(f), 6)
+            cr.line_to(x(f), h - pad_b)
+            cr.stroke()
+            cr.set_source_rgb(0.6, 0.62, 0.66)
+            cr.move_to(x(f) - 8, h - 4)
+            cr.show_text(lbl)
+        for curve, rgb in ((a, (0.62, 0.64, 0.68)), (b, (1.0, 0.6, 0.24))):
+            cr.set_source_rgb(*rgb)
+            cr.set_line_width(2 if curve is b else 1.5)
+            for i, (f, d) in enumerate(zip(freqs, curve)):
+                (cr.line_to if i else cr.move_to)(x(f), y(d))
+            cr.stroke()
+        for i, (text, rgb) in enumerate((("A Original", (0.62, 0.64, 0.68)),
+                                         ("B Master", (1.0, 0.6, 0.24)))):
+            cr.set_source_rgb(*rgb)
+            cr.move_to(w - 160 + i * 80, 18)
+            cr.show_text(text)
+
+    # ---------------------------------------------------------- einstellungen
+    def _widgets(self) -> dict:
+        return {
+            "highpass": self.cb_highpass, "highs": self.cb_highs, "mud": self.cb_mud,
+            "bass": self.cb_bass, "wav": self.cb_wav, "flac": self.cb_flac, "mp3": self.cb_mp3,
+            "level": self.cb_level, "compression": self.compression, "width": self.width,
+            "strength": self.strength, "pv_pos": self.pv_pos,
+        }
+
+    def load_settings(self) -> None:
+        try:
+            with open(CONFIG, encoding="utf-8") as fh:
+                data = json.load(fh)
+        except (OSError, ValueError):
+            return
+        for key, w in self._widgets().items():
+            if key not in data:
+                continue
+            if isinstance(w, Gtk.CheckButton):
+                w.set_active(bool(data[key]))
+            else:
+                w.set_value(float(data[key]))
+        names = list(PRESETS)
+        if data.get("preset") in names:
+            self.preset.set_selected(names.index(data["preset"]))
+        if data.get("reference") and os.path.exists(data["reference"]):
+            self.reference = data["reference"]
+            self.ref_label.set_text(Path(self.reference).name)
+        if data.get("out_dir") and os.path.isdir(data["out_dir"]):
+            self.out_dir = data["out_dir"]
+            self.dir_label.set_text(self.out_dir)
+
+    def save_settings(self) -> None:
+        data = {k: (w.get_active() if isinstance(w, Gtk.CheckButton) else w.get_value())
+                for k, w in self._widgets().items()}
+        data.update(preset=self.preset_name(), reference=self.reference, out_dir=self.out_dir)
+        try:
+            os.makedirs(os.path.dirname(CONFIG), exist_ok=True)
+            with open(CONFIG, "w", encoding="utf-8") as fh:
+                json.dump(data, fh, indent=2, ensure_ascii=False)
+        except OSError:
+            pass
+
     def on_close(self, *_args) -> bool:
+        self.save_settings()
         self._stop_players()
         if self.preview:
             self.preview.cleanup()

@@ -29,7 +29,17 @@ def check(win, n):
         win.btn_b.set_active(True)
         win.on_play(None)
         result["ok"] = win.preview is not None and win.preview.master.exists()
+        if win.curves is None:
+            print("Frequenzkurve fehlt")
+            result["ok"] = False
+        win.compression.set_value(35)
         win.close()
+        import json
+        from klangschmiede.app import CONFIG
+        with open(CONFIG) as fh:
+            if json.load(fh).get("compression") != 35:
+                print("Einstellungen nicht gespeichert")
+                result["ok"] = False
         app.quit()
         return False
     if n > 60:

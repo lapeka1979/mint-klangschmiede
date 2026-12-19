@@ -11,7 +11,7 @@ Mastering für Suno-Songs unter Linux Mint, wie Mixea bei DistroKid, nur lokal u
    - Bass unter 120 Hz in Mono
 2. **Kompression** (stufenlos) und **Stereobreite**
 3. **Lautheit nach EBU R128** in zwei Durchgängen und **True-Peak-Limiter**
-4. **Vorhören (A/B)**: 30-Sekunden-Ausschnitt mit den aktuellen Einstellungen. Original und Master lassen sich an derselben Stelle umschalten, auf Wunsch gleich laut, damit man den Klang vergleicht und nicht nur die Lautstärke. Leertaste spielt ab, Taste A/B wechselt.
+4. **Vorhören (A/B)**: 30-Sekunden-Ausschnitt mit den aktuellen Einstellungen. Original und Master lassen sich an derselben Stelle umschalten, auf Wunsch gleich laut, damit man den Klang vergleicht und nicht nur die Lautstärke. Leertaste spielt ab, Taste A/B wechselt. Darunter zeigt eine **Frequenzkurve** Original und Master übereinander.
 5. **Export** als WAV 24 Bit, FLAC und/oder MP3 320 kbps. Titel und Interpret werden übernommen.
 
 ### Presets
@@ -24,6 +24,8 @@ Mastering für Suno-Songs unter Linux Mint, wie Mixea bei DistroKid, nur lokal u
 | Referenzsong angleichen | Lautheit der Referenz | Klangfarbe an einen Lieblingssong angleichen |
 
 Beim Referenz-Abgleich werden die mittleren Frequenzspektren beider Songs verglichen. Aus dem Unterschied entsteht ein geglätteter, auf ±6 dB begrenzter Equalizer (linearphasig). Die Stärke ist einstellbar.
+
+Alle Einstellungen werden beim Schließen gespeichert (`~/.config/mint-klangschmiede/einstellungen.json`) und beim nächsten Start wiederhergestellt.
 
 ## Installation
 
