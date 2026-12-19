@@ -1,5 +1,14 @@
 # Änderungsprotokoll
 
+## 2.3.0 – Adaptiver Mastering-Assistent
+
+- Eigener Hörvergleich mit 0 % Format-Referenz, optionalem reinem Pegelschutz und gezielten sanften Korrekturen bis max. 50 %.
+- Einmalige konservative Frequenzanalyse; ohne Auffälligkeit keine überflüssigen EQ-Exporte.
+- Messung des Gesamtsongs und des gemeinsamen Hörausschnitts; deutliche Änderungen sperren die Empfehlung.
+- Auswahl der kleinsten getesteten Intensität mit messbarer Zielkorrektur gegenüber dem 0 %-Export. Keine Klangnote, kein automatisches Überschreiben.
+- Original bleibt Vorschlag, wenn keine wirksame schonende Korrektur belegbar ist.
+- GUI-Assistent und CLI-Modus, zeit- und lautheitsgleicher Hörvergleich und verlustfreies Kopieren der gerenderten Favoritendatei.
+
 ## 2.2.0 – Messbarer Klangvergleich
 
 - Qualitätsberichte für jede A/B-Variante vor der Wiedergabe-Pegelangleichung.

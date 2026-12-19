@@ -32,6 +32,8 @@ class Comparison:
     folder: str
     reports: dict[str, QualityReport] = field(default_factory=dict)
     report_errors: dict[str, str] = field(default_factory=dict)
+    full_reports: dict[str, QualityReport] = field(default_factory=dict)
+    full_report_errors: dict[str, str] = field(default_factory=dict)
 
     @property
     def original(self) -> Path:
@@ -47,7 +49,8 @@ class Comparison:
 
 def render_comparison(src: str, variants: dict[str, Settings], start_fraction: float = 0.4,
                       seconds: float = 30, level_match: bool = True,
-                      progress: Callable[[str, float], None] | None = None) -> Comparison:
+                      progress: Callable[[str, float], None] | None = None,
+                      measure_full: bool = False) -> Comparison:
     """Einmal vollständig pro Variante rendern, dann alle auf dieselbe Zeit und Lautheit abgleichen."""
     if not variants or ORIGINAL in variants or seconds <= 0:
         raise EngineError("Ungültige Vergleichsauswahl.")
@@ -116,6 +119,28 @@ def render_comparison(src: str, variants: dict[str, Settings], start_fraction: f
             raise
         except (EngineError, ValueError, MemoryError) as e:
             report_errors = dict.fromkeys(variants, str(e))
+        full_reports, full_errors = {}, {}
+        if measure_full:
+            try:
+                original_full = signature(src, start=lo, seconds=available)
+                for name, settings in variants.items():
+                    say(f"Gesamtsong-Analyse: {name}", 0.92)
+                    try:
+                        full_reports[name] = compare_signatures(
+                            original_full,
+                            signature(str(exports[name]), start=lo-offsets[name], seconds=available),
+                            full[ORIGINAL], full[name],
+                            intensity=0 if settings.bypass else settings.intensity,
+                            true_peak_target=settings.true_peak,
+                            other_processing=fmt == "mp3" or not settings.preserve_level)
+                    except Cancelled:
+                        raise
+                    except (EngineError, ValueError, MemoryError) as e:
+                        full_errors[name] = str(e)
+            except Cancelled:
+                raise
+            except (EngineError, ValueError, MemoryError) as e:
+                full_errors = dict.fromkeys(variants, str(e))
         # Stille ist nicht sinnvoll in LUFS angleichbar. Nie einen leisen Vergleich
         # durch künstliche Anhebung oder einen Limiter verändern.
         matched = level_match and all(a.lufs > -70 for a in analyses.values())
@@ -134,7 +159,7 @@ def render_comparison(src: str, variants: dict[str, Settings], start_fraction: f
                     clips[name] = adjusted
         say("Vergleich bereit", 1.0)
         return Comparison(src, clips, exports, analyses, full, gains, matched,
-                          fmt, start, length, folder, reports, report_errors)
+                          fmt, start, length, folder, reports, report_errors, full_reports, full_errors)
     except BaseException:
         shutil.rmtree(folder, ignore_errors=True)
         raise

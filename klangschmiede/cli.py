@@ -25,6 +25,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--profi-installieren", action="store_true", help="Demucs für den Profi-Modus installieren")
     p.add_argument("--preset", default="Intelligent",
                    help="Preset-Name oder: intelligent, original, streaming, laut, dynamisch")
+    p.add_argument("--adaptiv", action="store_true", help="Schonende Intensitäten testen und Kandidaten getrennt speichern")
+    p.add_argument("--adaptiv-max", type=int, choices=range(5, 51), default=35, metavar="5–50")
     p.add_argument("--varianten", metavar="PROFILE",
                    help="Kommagetrennte Profile zum Vergleich, jeweils in eigenem Unterordner")
     p.add_argument("--intensitaet", type=int, choices=range(101), metavar="0–100", help="Mastering-Intensität in Prozent")
@@ -39,6 +41,33 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--vergleich-dauer", type=float, metavar="SEK")
     p.add_argument("--qualitaet-json", action="store_true", help="Qualitätsvergleich als JSON ausgeben")
     a = p.parse_args(argv)
+    if a.adaptiv:
+        if (len(a.dateien) != 1 or a.ueberwachen or a.varianten or a.profi or a.profi_installieren
+                or a.referenz or a.instrumental or a.spuren or a.nur_analyse or a.qualitaetsvergleich
+                or a.auto or a.intensitaet is not None or a.preset != "Intelligent"
+                or a.qualitaet_json or a.original_start or a.master_start or a.vergleich_dauer is not None):
+            p.error("--adaptiv benötigt genau einen Song ohne andere Bearbeitungs- oder Analyse-Modi.")
+        from .adaptive import render_adaptive
+        from .comparison import save_variant
+        result = None
+        try:
+            fmt = a.formate.split(",")[0].strip()
+            src = a.dateien[0]
+            print(f"Adaptiver Vergleich, erstes Ausgabeformat: {fmt.upper()}")
+            result = render_adaptive(src, fmt, a.adaptiv_max,
+                                     progress=lambda m, _: print("  " + m))
+            print(result.text())
+            dest = a.ziel or str(Path(src).resolve().parent / "klangschmiede")
+            for name in result.comparison.exports:
+                print(f"  → {save_variant(result.comparison, name, dest)}")
+            return 0
+        except (EngineError, OSError, ValueError, MemoryError) as e:
+            print(e, file=sys.stderr)
+            return 1
+        finally:
+            if result:
+                result.cleanup()
+
     if a.qualitaetsvergleich:
         if len(a.dateien) != 1 or a.ueberwachen or a.varianten or a.profi_installieren:
             p.error("--qualitaetsvergleich benötigt genau eine Originaldatei und einen Master.")

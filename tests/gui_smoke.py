@@ -117,13 +117,31 @@ def check(win, n):
         if win.curves is None:
             print("Frequenzkurve fehlt")
             result["ok"] = False
-        GLib.timeout_add(1000, finish, win)
+        win.adaptive_max.set_value(10)
+        win.on_adaptive_preview(None)
+        GLib.timeout_add(500, check_adaptive, win, 0)
         return False
     if n > 60:
         print("Vorschau wurde nicht fertig")
         app.quit()
         return False
     GLib.timeout_add(500, check, win, n + 1)
+    return False
+
+
+def check_adaptive(win, n):
+    if win.players and not win.busy:
+        if not win.adaptive_summary.get_visible() or not win.preview.full_reports:
+            print("Adaptiver Hörvergleich fehlt")
+            result["ok"] = False
+        GLib.timeout_add(500, finish, win)
+        return False
+    if n > 60:
+        print("Adaptiver Hörvergleich wurde nicht fertig")
+        result["ok"] = False
+        app.quit()
+        return False
+    GLib.timeout_add(500, check_adaptive, win, n + 1)
     return False
 
 

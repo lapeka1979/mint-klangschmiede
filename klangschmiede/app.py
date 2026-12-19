@@ -248,6 +248,25 @@ class Window(Gtk.ApplicationWindow):
         compare_row.append(self.compare_build)
         compare_row.append(self.compare_profile)
         root.append(compare_row)
+        adaptive_row = Gtk.Box(spacing=6)
+        self.adaptive_build = Gtk.Button(label="Adaptiver Assistent")
+        self.adaptive_build.set_tooltip_text("Testet schonende EQ-Intensitäten; verwendet keine manuelle Stem-, Album- oder Referenzbearbeitung")
+        self.adaptive_build.connect("clicked", self.on_adaptive_preview)
+        adaptive_row.append(self.adaptive_build)
+        adaptive_row.append(Gtk.Label(label="Max. Intensität:"))
+        self.adaptive_max = Gtk.SpinButton.new_with_range(5, 50, 5)
+        self.adaptive_max.set_value(35)
+        adaptive_row.append(self.adaptive_max)
+        adaptive_row.append(Gtk.Label(label="%"))
+        root.append(adaptive_row)
+        self.adaptive_summary = Gtk.Label(xalign=0, wrap=True)
+        self.adaptive_summary.set_visible(False)
+        root.append(self.adaptive_summary)
+        self.adaptive_expander = Gtk.Expander(label="Kandidaten und Auswahlgrund")
+        self.adaptive_details = Gtk.Label(xalign=0, wrap=True, selectable=True)
+        self.adaptive_expander.set_child(self.adaptive_details)
+        self.adaptive_expander.set_visible(False)
+        root.append(self.adaptive_expander)
         choose_row = Gtk.Box(spacing=6)
         choose_row.append(Gtk.Label(label="B:"))
         self.compare_select = Gtk.DropDown.new_from_strings([])
@@ -662,6 +681,57 @@ class Window(Gtk.ApplicationWindow):
     def on_compare_preview(self, _b) -> None:
         self._start_preview(multiple=True)
 
+    def on_adaptive_preview(self, _b):
+        src = self._selected_file()
+        if not src or self.busy:
+            if not src:
+                self.write("Bitte zuerst einen Song hinzufügen.")
+            return
+        formats = self.current_settings().formats
+        fmt = formats[0] if formats else "wav"
+        self._stop_players()
+        for w in (self.btn_a, self.btn_b, self.play, self.pv_build, self.compare_build,
+                  self.adaptive_build, self.compare_select, self.save_variant_button):
+            w.set_sensitive(False)
+        self._run_background(self._adaptive_worker, src, fmt, self.adaptive_max.get_value_as_int(),
+                             self.pv_pos.get_value() / 100, self.cb_level.get_active())
+
+    def _adaptive_worker(self, src, fmt, maximum, start, level):
+        from .adaptive import render_adaptive
+        result = None
+        def progress(msg, frac):
+            self._ui(self.progress.set_fraction, frac)
+            self._ui(self.progress.set_text, msg)
+        try:
+            result = render_adaptive(src, fmt, maximum, start_fraction=start,
+                                     level_match=level, progress=progress)
+            comparison = result.comparison
+            curves = self._comparison_spectra(comparison)
+            if self.closing:
+                return
+            self._ui(self._preview_ready, comparison, curves, result)
+            result = None
+        except Cancelled:
+            self._ui(self.write, "Adaptiver Hörvergleich abgebrochen.")
+        except Exception as e:
+            self._ui(self.write, f"Adaptiver Hörvergleich fehlgeschlagen: {e}")
+        finally:
+            if result:
+                result.cleanup()
+            self._ui(self._finish, "Bereit")
+
+    def _comparison_spectra(self, comparison):
+        curves = {}
+        try:
+            from .match import spectrum_curve
+            f, a = spectrum_curve(str(comparison.original))
+            for name in comparison.exports:
+                _, b = spectrum_curve(str(comparison.clips[name]))
+                curves[name] = (f, a, b)
+        except Exception as e:
+            self._ui(self.write, f"Frequenzkurve nicht verfügbar: {e}")
+        return curves
+
     def _start_preview(self, multiple: bool) -> None:
         src = self._selected_file()
         if not src:
@@ -708,15 +778,7 @@ class Window(Gtk.ApplicationWindow):
                 effective[name] = resolve_song_settings(src, settings, auto, targets)
             comparison = render_comparison(src, effective, start_fraction=start,
                                            level_match=level, progress=progress)
-            curves = {}
-            try:
-                from .match import spectrum_curve
-                f, a = spectrum_curve(str(comparison.original))
-                for name in comparison.exports:
-                    _, b = spectrum_curve(str(comparison.clips[name]))
-                    curves[name] = (f, a, b)
-            except Exception as e:
-                self._ui(self.write, f"Frequenzkurve nicht verfügbar: {e}")
+            curves = self._comparison_spectra(comparison)
             if self.closing:
                 return
             self._ui(self._preview_ready, comparison, curves)
@@ -730,7 +792,7 @@ class Window(Gtk.ApplicationWindow):
                 comparison.cleanup()
             self._ui(self._finish, "Bereit")
 
-    def _preview_ready(self, comparison, curves) -> None:
+    def _preview_ready(self, comparison, curves, adaptive=None) -> None:
         if self.closing:
             comparison.cleanup()
             return
@@ -741,14 +803,21 @@ class Window(Gtk.ApplicationWindow):
         self.comparison_curves = curves
         self.variant_names = list(comparison.exports)
         self.compare_select.set_model(Gtk.StringList.new(self.variant_names))
-        self.compare_select.set_selected(0)
+        self.compare_select.set_selected(self.variant_names.index(adaptive.recommended)
+                                         if adaptive and adaptive.recommended in self.variant_names else 0)
+        self.adaptive_summary.set_visible(adaptive is not None)
+        self.adaptive_expander.set_visible(adaptive is not None)
+        if adaptive:
+            self.adaptive_summary.set_text(f"Hörvorschlag: {adaptive.recommended or ORIGINAL} – {adaptive.reason}")
+            self.adaptive_details.set_text(adaptive.text())
+            (self.btn_a if adaptive.recommended is None else self.btn_b).set_active(True)
         self.players = {name: Gtk.MediaFile.new_for_filename(str(path))
                         for name, path in comparison.clips.items()}
         for m in self.players.values():
             m.set_loop(True)
         self.active_player = self._active()
         for w in (self.btn_a, self.btn_b, self.play, self.pv_build, self.compare_build,
-                  self.compare_select, self.save_variant_button):
+                  self.compare_select, self.save_variant_button, self.adaptive_build):
             w.set_sensitive(True)
         self._update_comparison()
 
@@ -1041,7 +1110,7 @@ class Window(Gtk.ApplicationWindow):
             "auto_batch": self.cb_auto_batch, "album": self.cb_album, "wav16": self.cb_wav16,
             "presence": self.cb_presence, "exciter": self.cb_exciter,
             "dyneq": self.cb_dyneq, "multiband": self.cb_multiband, "air": self.cb_air,
-            "saturation": self.saturation, "intensity": self.intensity,
+            "saturation": self.saturation, "intensity": self.intensity, "adaptive_max": self.adaptive_max,
             "stems": self.cb_stems, "vocal_gain": self.vocal_gain, "punch": self.punch,
             "vocal_clean": self.vocal_clean, "instrumental": self.cb_instrumental,
             "export_stems": self.cb_export_stems,
@@ -1108,6 +1177,7 @@ class Window(Gtk.ApplicationWindow):
         self.cancel_event.clear()
         self.start.set_sensitive(False)
         self.compare_build.set_sensitive(False)
+        self.adaptive_build.set_sensitive(False)
         self.external_quality_button.set_sensitive(False)
         self.pv_build.set_sensitive(False)
         self.save_variant_button.set_sensitive(False)
@@ -1131,6 +1201,7 @@ class Window(Gtk.ApplicationWindow):
         self.cancel.set_sensitive(False)
         self.pv_build.set_sensitive(True)
         self.compare_build.set_sensitive(True)
+        self.adaptive_build.set_sensitive(True)
         self.external_quality_button.set_sensitive(True)
         self.save_variant_button.set_sensitive(bool(self.players))
         self.progress.set_text(text)

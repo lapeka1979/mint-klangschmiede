@@ -95,6 +95,41 @@ Der Zeitversatz wird nicht automatisch ermittelt; beide Dateien müssen
 inhaltlich zusammengehören. Die Analyse beweist nicht, welche Variante
 besser klingt.
 
+## Version 2.3 – Adaptiver Mastering-Assistent
+
+Im Vorhörbereich **Adaptiver Assistent** wählen und eine maximale Intensität
+(5–50 %, Standard 35 %) festlegen. Der Assistent verwendet das erste ausgewählte
+Ausgabeformat und eine eigene, dynamikgeschützte Mastering-Kette. Manuelle
+Effekte, Stem-Trennung, Album-Modus, Referenzabgleich und Fades werden in diesem
+Modus bewusst nicht eingesetzt.
+
+1. Das Original wird einmal konservativ auf auffällige Tiefmitten (200–500 Hz)
+   und Höhen (5–10 kHz) untersucht.
+2. 0 % im gleichen Ausgabeformat dient als Format-Referenz. Bei möglichem
+   Spitzenpegelproblem gibt es außerdem eine reine Pegelschutz-Variante.
+3. Nur bei EQ-Auffälligkeit werden die Stufen 10, 20, 35 und gegebenenfalls 50 %
+   bis zur gewählten Obergrenze gerendert (keine doppelten Stufen).
+4. Für alle Kandidaten werden Gesamtsong und Hör-Ausschnitt geprüft. Auffällige
+   Dynamik-/Spektral-/Stereoänderungen, technische Warnungen oder nicht
+   zuverlässig messbare Signale verhindern eine Empfehlung.
+5. Als Hörvorschlag gilt die kleinste getestete Intensität mit mindestens
+   0,2 dB mittlerer Absenkung in einem Zielband gegenüber dem 0 %-Export, ohne
+   gegenläufige Änderung >0,2 dB in einem anderen Zielband. Das ist eine
+   Messschwelle, keine behauptete Hörschwelle. Ist keine eindeutige Korrektur
+   belegt, bleibt A (Original) der Vorschlag; bei reinem Spitzenpegelproblem
+   kann stattdessen der konstante Pegelschutz vorgeschlagen werden.
+
+Die Format-Referenz trennt Codec-Effekte von der EQ-Wirkung. Alle gerenderten
+Kandidaten bleiben für den Hörvergleich wählbar – **B speichern** kopiert nur
+die vom Nutzer gewählte Datei. Die Prüfung von Gesamtmessung und Ausschnitt
+garantiert nicht, dass zu jeder Zeit alle Artefakte erkannt werden.
+
+CLI (expliziter Variantenexport in den Unterordner `vergleich`):
+
+```bash
+mint-klangschmiede --cli song.wav --adaptiv --adaptiv-max 35 --formate wav
+```
+
 ## Was es macht
 
 0. **Automatisch einstellen**: analysiert den markierten Song (Frequenzbalance, Bass-Stereo, Dynamik), setzt Häkchen und Regler passend und erklärt im Protokoll, warum. Beim Stapelbetrieb kann jeder Song seine eigene Empfehlung bekommen („Jeden Song automatisch einstellen“).

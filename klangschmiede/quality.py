@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import math
 import tempfile
-from dataclasses import dataclass, asdict
+from dataclasses import dataclass, asdict, field
 from pathlib import Path
 
 import numpy as np
@@ -14,6 +14,7 @@ from .engine import (Analysis, Cancelled, EngineError, _cancelled, _run,
 
 RATE = 48000
 FRAME = RATE // 20  # 50 ms
+FOCUS_BANDS = (("demud", 200, 500), ("tame_highs", 5000, 10000))
 BANDS = (
     ("Subbass", 20, 60), ("Bass", 60, 250), ("Mitten", 250, 2000),
     ("Präsenz", 2000, 6000), ("Höhen", 6000, 12000), ("Brillanz", 12000, 20000),
@@ -30,6 +31,7 @@ class Signature:
     rms_span_db: float | None
     side_percent: float | None
     correlation: float | None
+    focus_db: dict[str, float | None] = field(default_factory=dict)
 
 
 @dataclass
@@ -93,15 +95,18 @@ def _check_cancel():
         raise Cancelled("Qualitätsanalyse abgebrochen.")
 
 
-def signature(path: str) -> Signature:
+def signature(path: str, start: float = 0, seconds: float | None = None) -> Signature:
     """Stereo-Downmix für gemeinsame Messung, energiebezogen statt Mono-Summe."""
     channels = native_channels(path)
     native_rate = native_sample_rate(path)
     # Native mono bleibt mono; für Vergleich mit Stereo benutzen wir identische
     # L/R-Kanäle. FFmpeg-Downmix bei >2 Kanälen wird ausdrücklich gekennzeichnet.
     measured_channels = 1 if channels == 1 else 2
-    raw = _run([ffmpeg_bin(), "-hide_banner", "-nostats", "-i", path, "-map", "0:a:0",
-                "-ar", str(RATE), "-ac", str(measured_channels), "-f", "f32le", "-"]).stdout
+    seek = ["-ss", f"{start:.6f}"] if start > 0 else []
+    limit = ["-t", f"{seconds:.6f}"] if seconds is not None else []
+    raw = _run([ffmpeg_bin(), "-hide_banner", "-nostats", *seek, "-i", path, *limit,
+                "-map", "0:a:0", "-ar", str(RATE), "-ac", str(measured_channels),
+                "-f", "f32le", "-"]).stdout
     x = np.frombuffer(raw, dtype=np.float32).reshape(-1, measured_channels)
     if not len(x):
         raise EngineError("Keine Audiodaten für Qualitätsanalyse.")
@@ -139,7 +144,7 @@ def signature(path: str) -> Signature:
             psd += np.mean(powers, axis=1) * len(block)
     seconds = len(x) / RATE
     measured = Signature(seconds, native_rate, channels, dict.fromkeys(name for name, _, _ in BANDS),
-                         None, None, None, None)
+                         None, None, None, None, dict.fromkeys(name for name, _, _ in FOCUS_BANDS))
     if peak < 1e-7 or total_energy <= 1e-12:
         return measured
     frame_energy = np.array(frames)
@@ -159,6 +164,10 @@ def signature(path: str) -> Signature:
             power = psd[(freqs >= lo) & (freqs < hi)].sum()
             if power > total * 1e-6:
                 measured.bands_db[name] = float(10 * np.log10(power / total))
+        for name, lo, hi in FOCUS_BANDS:
+            power = psd[(freqs >= lo) & (freqs < hi)].sum()
+            if power > total * 1e-6:
+                measured.focus_db[name] = float(10 * np.log10(power / total))
     return measured
 
 
