@@ -1,0 +1,8 @@
+#!/usr/bin/python3
+import sys
+
+sys.path.insert(0, "/usr/lib/mint-klangschmiede")
+
+from klangschmiede.__main__ import run  # noqa: E402
+
+sys.exit(run())

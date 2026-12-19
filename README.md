@@ -1,0 +1,51 @@
+# Klangschmiede
+
+Mastering für Suno-Songs unter Linux Mint, wie Mixea bei DistroKid, nur lokal und kostenlos.
+
+## Was es macht
+
+1. **Suno-Korrekturen** (einzeln abschaltbar)
+   - Rumpeln unter 30 Hz entfernen
+   - scharfe Höhen und „Zischeln“ zähmen (De-Esser und Absenkung um 9,5 kHz)
+   - matschige Mitten um 300 Hz absenken
+   - Bass unter 120 Hz in Mono
+2. **Kompression** (stufenlos) und **Stereobreite**
+3. **Lautheit nach EBU R128** in zwei Durchgängen und **True-Peak-Limiter**
+4. **Export** als WAV 24 Bit, FLAC und/oder MP3 320 kbps. Titel und Interpret werden übernommen.
+
+### Presets
+
+| Preset | Ziel | Wofür |
+|---|---|---|
+| Streaming | −14 LUFS, −1 dBTP | Spotify, YouTube, Apple Music |
+| Laut | −10 LUFS, −1 dBTP | Club, Autoradio, „so laut wie die Charts“ |
+| Dynamisch | −16 LUFS | ruhige Songs, Balladen |
+| Referenzsong angleichen | Lautheit der Referenz | Klangfarbe an einen Lieblingssong angleichen |
+
+Beim Referenz-Abgleich werden die mittleren Frequenzspektren beider Songs verglichen. Aus dem Unterschied entsteht ein geglätteter, auf ±6 dB begrenzter Equalizer (linearphasig). Die Stärke ist einstellbar.
+
+## Installation
+
+`.deb` aus den [Releases](../../releases) oder aus dem letzten Actions-Lauf (Artefakt) laden, dann:
+
+```sh
+sudo apt install ./mint-klangschmiede_*_all.deb
+```
+
+Danach steht „Klangschmiede“ im Menü. Songs können per Drag & Drop oder über „Öffnen mit“ hineingegeben werden.
+
+## Kommandozeile (Stapelbetrieb)
+
+```sh
+mint-klangschmiede --cli *.mp3 --preset streaming --formate wav,mp3
+mint-klangschmiede --cli song.m4a --referenz vorbild.mp3
+mint-klangschmiede --cli *.mp3 --nur-analyse
+```
+
+## Hinweis
+
+Was die MP3/M4A-Kompression schon entfernt hat, kann kein Mastering zurückholen. Das beste Ergebnis gibt es mit dem WAV-Download aus Suno als Ausgangsmaterial.
+
+## Neue Version veröffentlichen
+
+Versionsnummer in `klangschmiede/__init__.py` erhöhen, dann einen Tag `vX.Y.Z` pushen. GitHub Actions testet, baut die `.deb` und hängt sie an das Release.

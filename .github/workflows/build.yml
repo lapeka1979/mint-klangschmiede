@@ -1,0 +1,58 @@
+name: Test & .deb bauen
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04   # entspricht Linux Mint 22
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Abhängigkeiten
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ffmpeg python3-numpy python3-scipy \
+            python3-gi gir1.2-gtk-4.0 xvfb
+
+      - name: Tests (Mastering-Kern)
+        run: /usr/bin/python3 -m unittest discover -s tests -v
+
+      - name: Oberfläche startet
+        run: |
+          timeout 8 xvfb-run -a /usr/bin/python3 -c "
+          import sys; sys.argv=['x']
+          from gi.repository import GLib
+          from klangschmiede.app import App
+          app = App()
+          GLib.timeout_add_seconds(3, app.quit)
+          sys.exit(app.run(None))
+          "
+
+      - name: .deb bauen
+        run: |
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then V="${GITHUB_REF_NAME#v}"; else V=""; fi
+          sh packaging/build-deb.sh $V
+          sudo apt-get install -y ./dist/*.deb
+          ffmpeg -loglevel error -f lavfi -i "sine=f=220:d=6" -ac 2 /tmp/probe.mp3
+          mint-klangschmiede --cli /tmp/probe.mp3 --formate mp3
+          test -f /tmp/klangschmiede/probe_klangschmiede.mp3
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mint-klangschmiede-deb
+          path: dist/*.deb
+          retention-days: 14
+
+      - name: Release (nur bei Tag v*)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*.deb

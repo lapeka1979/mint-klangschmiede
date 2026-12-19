@@ -1,0 +1,62 @@
+import subprocess
+import tempfile
+import unittest
+from dataclasses import replace
+from pathlib import Path
+
+from klangschmiede.engine import PRESETS, analyze, master_file
+
+
+def make_song(path: Path, seconds: int = 12) -> None:
+    subprocess.run(
+        ["ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi", "-i",
+         f"aevalsrc='0.9*sin(2*PI*60*t)*exp(-8*mod(t,0.5))+0.1*sin(2*PI*440*t)"
+         f"|0.8*sin(2*PI*60*t)*exp(-8*mod(t,0.5))+0.1*sin(2*PI*660*t)':d={seconds}",
+         "-b:a", "192k", str(path)],
+        check=True,
+    )
+
+
+class EngineTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.dir = Path(cls.tmp.name)
+        cls.song = cls.dir / "song.mp3"
+        cls.ref = cls.dir / "ref.m4a"
+        make_song(cls.song)
+        subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi", "-i",
+                        "anoisesrc=d=10:c=pink:a=0.3", "-ac", "2", str(cls.ref)], check=True)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def check_preset(self, name, **extra):
+        s = replace(PRESETS[name], formats=("wav", "mp3", "flac"), **extra)
+        outs = master_file(str(self.song), str(self.dir / name[:4]), s)
+        self.assertEqual(set(outs), {"wav", "mp3", "flac"})
+        result = analyze(str(outs["wav"]))
+        self.assertAlmostEqual(result.lufs, s.target_lufs, delta=1.0)
+        self.assertLessEqual(result.true_peak, s.true_peak + 0.3)
+        return result
+
+    def test_streaming(self):
+        self.check_preset("Streaming (−14 LUFS)")
+
+    def test_laut(self):
+        self.check_preset("Laut (−10 LUFS)")
+
+    def test_dynamisch_ohne_korrekturen(self):
+        self.check_preset("Dynamisch (−16 LUFS)", highpass=False, tame_highs=False,
+                          demud=False, mono_bass=False, compression=0.0)
+
+    def test_referenz(self):
+        s = replace(PRESETS["Referenzsong angleichen"], reference=str(self.ref), formats=("wav",))
+        outs = master_file(str(self.song), str(self.dir / "ref_out"), s)
+        self.assertTrue(outs["wav"].exists())
+        self.assertLessEqual(analyze(str(outs["wav"])).true_peak, -0.7)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,221 @@
+"""Mastering-Kern der Klangschmiede.
+
+Alles läuft über ffmpeg (Filter + zweistufige EBU-R128-Normalisierung).
+Der Referenz-Abgleich (match.py) braucht zusätzlich numpy/scipy.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import subprocess
+import tempfile
+from dataclasses import dataclass, field, replace
+from pathlib import Path
+from typing import Callable
+
+AUDIO_EXT = {".mp3", ".m4a", ".aac", ".wav", ".flac", ".ogg", ".opus"}
+
+
+@dataclass
+class Settings:
+    """Alle Einstellungen eines Mastering-Durchlaufs."""
+
+    target_lufs: float = -14.0
+    true_peak: float = -1.0
+    lra: float = 11.0
+    # Suno-Korrekturen
+    highpass: bool = True          # Rumpeln unter 30 Hz entfernen
+    tame_highs: bool = True        # scharfe Höhen / "Zischeln" zähmen
+    demud: bool = True             # matschige Mitten (um 300 Hz) absenken
+    mono_bass: bool = True         # Bass unter 120 Hz in Mono
+    width: float = 1.0             # Stereobreite (1.0 = unverändert)
+    compression: float = 0.5       # 0 = aus, 1 = kräftig
+    # Referenz
+    reference: str | None = None
+    match_strength: float = 0.7    # 0..1, wie stark der Klang angeglichen wird
+    # Ausgabe
+    formats: tuple[str, ...] = ("wav", "mp3")
+    sample_rate: int = 44100
+
+
+PRESETS: dict[str, Settings] = {
+    "Streaming (−14 LUFS)": Settings(),
+    "Laut (−10 LUFS)": Settings(target_lufs=-10.0, true_peak=-1.0, lra=7.0, compression=0.8),
+    "Dynamisch (−16 LUFS)": Settings(target_lufs=-16.0, lra=14.0, compression=0.25),
+    "Referenzsong angleichen": Settings(),
+}
+
+FORMAT_ARGS = {
+    "wav": (".wav", ["-c:a", "pcm_s24le"]),
+    "flac": (".flac", ["-c:a", "flac", "-sample_fmt", "s32"]),
+    "mp3": (".mp3", ["-c:a", "libmp3lame", "-b:a", "320k"]),
+}
+
+
+@dataclass
+class Analysis:
+    lufs: float
+    true_peak: float
+    lra: float
+    threshold: float = 0.0
+
+    def text(self) -> str:
+        return f"{self.lufs:.1f} LUFS · Peak {self.true_peak:.1f} dBTP · LRA {self.lra:.1f} LU"
+
+
+class EngineError(RuntimeError):
+    pass
+
+
+def ffmpeg_bin() -> str:
+    exe = shutil.which("ffmpeg")
+    if not exe:
+        raise EngineError("ffmpeg wurde nicht gefunden. Bitte installieren: sudo apt install ffmpeg")
+    return exe
+
+
+def _run(args: list[str], input_bytes: bytes | None = None) -> subprocess.CompletedProcess:
+    proc = subprocess.run(args, input=input_bytes, capture_output=True)
+    if proc.returncode != 0:
+        tail = proc.stderr.decode(errors="replace").strip().splitlines()[-8:]
+        raise EngineError("ffmpeg-Fehler:\n" + "\n".join(tail))
+    return proc
+
+
+def _parse_loudnorm(stderr: str) -> dict:
+    match = re.search(r"\{[^{}]*\"input_i\"[^{}]*\}", stderr, re.S)
+    if not match:
+        raise EngineError("Lautheitsmessung fehlgeschlagen (keine loudnorm-Daten).")
+    return json.loads(match.group(0))
+
+
+def _num(value: str, fallback: float) -> float:
+    try:
+        v = float(value)
+    except (TypeError, ValueError):
+        return fallback
+    return fallback if v != v or v in (float("inf"), float("-inf")) else v
+
+
+def analyze(path: str, prefilter: str = "") -> Analysis:
+    """Misst integrierte Lautheit, True Peak und Lautheitsumfang."""
+    chain = (prefilter + "," if prefilter else "") + "loudnorm=print_format=json"
+    proc = _run([ffmpeg_bin(), "-hide_banner", "-nostats", "-i", path,
+                 "-af", chain, "-f", "null", "-"])
+    data = _parse_loudnorm(proc.stderr.decode(errors="replace"))
+    return Analysis(
+        lufs=_num(data.get("input_i"), -70.0),
+        true_peak=_num(data.get("input_tp"), -70.0),
+        lra=_num(data.get("input_lra"), 0.0),
+        threshold=_num(data.get("input_thresh"), -70.0),
+    )
+
+
+def build_chain(s: Settings) -> str:
+    """Baut die Filterkette (ohne Lautheitsnormalisierung) als -filter_complex-Teil.
+
+    Eingang [0:a], Ausgang [pre].
+    """
+    steps: list[str] = ["aformat=sample_fmts=fltp:channel_layouts=stereo"]
+    if s.highpass:
+        steps.append("highpass=f=30:poles=2")
+    if s.demud:
+        steps.append("equalizer=f=300:t=q:w=1.0:g=-2")
+    if s.tame_highs:
+        steps.append("deesser=i=0.35:m=0.5:f=0.5:s=o")
+        steps.append("equalizer=f=9500:t=q:w=1.2:g=-2")
+    if s.compression > 0:
+        c = max(0.0, min(1.0, s.compression))
+        ratio = 1.5 + 2.5 * c
+        thresh = -14 - 10 * c
+        steps.append(
+            f"acompressor=threshold={thresh:.1f}dB:ratio={ratio:.2f}:attack=25:release=250:knee=6"
+        )
+    if abs(s.width - 1.0) > 0.01:
+        steps.append(f"stereotools=mlev=1:slev={max(0.0, min(2.0, s.width)):.2f}")
+
+    graph = "[0:a]" + ",".join(steps)
+    if s.mono_bass:
+        # Linkwitz-Riley-ähnliche Weiche (je 2x 2-polig), Bass auf Mono summieren
+        graph += (
+            ",asplit=2[lo_in][hi_in];"
+            "[lo_in]lowpass=f=120:poles=2,lowpass=f=120:poles=2,"
+            "pan=stereo|c0=0.5*c0+0.5*c1|c1=0.5*c0+0.5*c1[lo];"
+            "[hi_in]highpass=f=120:poles=2,highpass=f=120:poles=2[hi];"
+            "[lo][hi]amix=inputs=2:normalize=0[pre]"
+        )
+    else:
+        graph += "[pre]"
+    return graph
+
+
+def _loudnorm(s: Settings, measured: dict | None) -> str:
+    base = f"loudnorm=I={s.target_lufs}:TP={s.true_peak}:LRA={s.lra}"
+    if measured is None:
+        return base + ":print_format=json"
+    return (
+        base
+        + f":measured_I={measured['input_i']}:measured_TP={measured['input_tp']}"
+        + f":measured_LRA={measured['input_lra']}:measured_thresh={measured['input_thresh']}"
+        + f":offset={measured['target_offset']}:linear=true:print_format=summary"
+    )
+
+
+def output_paths(src: str, out_dir: str, formats: tuple[str, ...]) -> dict[str, Path]:
+    stem = Path(src).stem + "_klangschmiede"
+    return {fmt: Path(out_dir) / (stem + FORMAT_ARGS[fmt][0]) for fmt in formats}
+
+
+def master_file(
+    src: str,
+    out_dir: str,
+    settings: Settings,
+    progress: Callable[[str, float], None] | None = None,
+) -> dict[str, Path]:
+    """Mastert eine Datei und gibt die erzeugten Ausgabedateien zurück."""
+    say = progress or (lambda msg, frac: None)
+    ff = ffmpeg_bin()
+    os.makedirs(out_dir, exist_ok=True)
+    s = replace(settings)
+    work_input = src
+    tmpdir = tempfile.mkdtemp(prefix="klangschmiede-")
+    try:
+        if s.reference:
+            say("Referenz wird analysiert …", 0.05)
+            from . import match  # numpy/scipy nur hier nötig
+
+            ref_an = analyze(s.reference)
+            s.target_lufs = max(-20.0, min(-7.0, round(ref_an.lufs, 1)))
+            say("Klang wird an die Referenz angeglichen …", 0.15)
+            work_input = os.path.join(tmpdir, "matched.wav")
+            match.match_to_reference(src, s.reference, work_input,
+                                     strength=s.match_strength, sample_rate=s.sample_rate)
+
+        say("Messung (Durchgang 1) …", 0.35)
+        chain = build_chain(s)
+        proc = _run([ff, "-hide_banner", "-nostats", "-i", work_input,
+                     "-filter_complex", chain + ";[pre]" + _loudnorm(s, None) + "[out]",
+                     "-map", "[out]", "-f", "null", "-"])
+        measured = _parse_loudnorm(proc.stderr.decode(errors="replace"))
+
+        say("Mastering (Durchgang 2) …", 0.6)
+        master_wav = os.path.join(tmpdir, "master.wav")
+        _run([ff, "-hide_banner", "-nostats", "-y", "-i", work_input,
+              "-filter_complex", chain + ";[pre]" + _loudnorm(s, measured)
+              + f",alimiter=limit={10 ** (s.true_peak / 20):.4f}:level=disabled:attack=5:release=50"
+              + f",aresample={s.sample_rate}[out]",
+              "-map", "[out]", "-c:a", "pcm_f32le", master_wav])
+
+        outputs = output_paths(src, out_dir, s.formats)
+        for i, (fmt, dest) in enumerate(outputs.items()):
+            say(f"Export {fmt.upper()} …", 0.8 + 0.2 * i / max(1, len(outputs)))
+            # Titel/Interpret usw. aus der Originaldatei übernehmen, Cover weglassen
+            _run([ff, "-hide_banner", "-nostats", "-y", "-i", master_wav, "-i", src,
+                  "-map", "0:a", "-map_metadata", "1", *FORMAT_ARGS[fmt][1], str(dest)])
+        say("Fertig", 1.0)
+        return outputs
+    finally:
+        shutil.rmtree(tmpdir, ignore_errors=True)

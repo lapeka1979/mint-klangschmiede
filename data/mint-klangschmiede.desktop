@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Klangschmiede
+GenericName=Audio-Mastering
+Comment=Suno-Songs mastern: Pegel, Klang und Stereobild verbessern
+Exec=mint-klangschmiede %F
+Icon=mint-klangschmiede
+Terminal=false
+Categories=AudioVideo;Audio;
+MimeType=audio/mpeg;audio/mp4;audio/x-m4a;audio/aac;audio/x-wav;audio/flac;audio/ogg;
+Keywords=Mastering;Suno;Lautheit;LUFS;Audio;
+StartupWMClass=de.lapeka.Klangschmiede
