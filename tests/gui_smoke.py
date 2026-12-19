@@ -24,6 +24,15 @@ def start():
         print("Empfehlung fehlt")
         app.quit()
         return False
+    win.cb_auto_batch.set_active(True)
+    win.fade.set_value(2)
+    win._master_worker([song], win.current_settings(), True)
+    import os
+    out = os.path.join(os.path.dirname(song), "klangschmiede")
+    if not any(n.endswith(".mp3") for n in os.listdir(out)):
+        print("Stapel-Mastering hat nichts erzeugt")
+        app.quit()
+        return False
     win.on_build_preview(None)
     GLib.timeout_add(500, check, win, 0)
     return False

@@ -73,9 +73,9 @@ def recommend(path: str) -> Advice:
         adv.notes.append("Klang insgesamt sehr hell – Höhen werden leicht gezähmt.")
     else:
         adv.notes.append("Höhen sind unauffällig.")
+    adv.changes["bass_boost"] = bool(bass < -4)
     if bass < -4:
-        adv.notes.append("Hinweis: Bass ist eher dünn. Das lässt sich mit dem Referenz-Abgleich "
-                         "(Referenzsong mit kräftigem Bass) ausgleichen.")
+        adv.notes.append("Bass ist eher dünn – wird um 90 Hz leicht angehoben.")
 
     # --- Stereo ------------------------------------------------------------
     sos = signal.butter(4, 120, "lowpass", fs=SR, output="sos")

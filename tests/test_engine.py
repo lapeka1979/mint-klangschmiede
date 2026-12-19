@@ -100,6 +100,32 @@ class EngineTest(unittest.TestCase):
                         "aevalsrc='0.4*sin(2*PI*60*t)|0.4*sin(2*PI*60*t+2)':d=8", str(wide)], check=True)
         self.assertTrue(recommend(str(wide)).changes["mono_bass"])
 
+    def test_stille_und_ausblenden(self):
+        from klangschmiede.engine import duration
+        src = self.dir / "stille.mp3"
+        subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi", "-i",
+                        "aevalsrc='if(between(t,3,9),0.3*sin(2*PI*220*t),0)':d=12",
+                        "-ac", "2", str(src)], check=True)
+        s = replace(PRESETS["Streaming (−14 LUFS)"], formats=("wav",), fade_out=2.0)
+        out = master_file(str(src), str(self.dir / "stille_out"), s)["wav"]
+        self.assertAlmostEqual(duration(str(out)), 6.0, delta=0.4)
+        # letzte halbe Sekunde deutlich leiser als die Mitte (ausgeblendet)
+        tail = self.dir / "tail.wav"
+        subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-sseof", "-0.5", "-i", str(out),
+                        str(tail)], check=True)
+        mid = self.dir / "mid.wav"
+        subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-ss", "2", "-t", "0.5", "-i", str(out),
+                        str(mid)], check=True)
+        from klangschmiede.match import decode
+        import numpy as np
+        rms = lambda p: float(np.sqrt(np.mean(decode(str(p), 44100) ** 2)))
+        self.assertLess(rms(tail), rms(mid) * 0.5)
+
+    def test_bass_anheben_in_kette(self):
+        from klangschmiede.engine import build_chain
+        self.assertIn("bass=g=2.5", build_chain(replace(PRESETS["Streaming (−14 LUFS)"], bass_boost=True)))
+        self.assertNotIn("bass=g", build_chain(PRESETS["Streaming (−14 LUFS)"]))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -13,6 +13,7 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-24.04   # entspricht Linux Mint 22
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
 

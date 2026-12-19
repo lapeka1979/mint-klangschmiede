@@ -100,7 +100,10 @@ class Window(Gtk.ApplicationWindow):
         self.cb_highs = Gtk.CheckButton(label="Scharfe Höhen / Zischeln zähmen", active=True)
         self.cb_mud = Gtk.CheckButton(label="Matschige Mitten absenken", active=True)
         self.cb_bass = Gtk.CheckButton(label="Bass in Mono (unter 120 Hz)", active=True)
-        for cb in (self.cb_highpass, self.cb_highs, self.cb_mud, self.cb_bass):
+        self.cb_boost = Gtk.CheckButton(label="Dünnen Bass anheben (90 Hz)")
+        self.cb_trim = Gtk.CheckButton(label="Stille am Anfang/Ende entfernen", active=True)
+        for cb in (self.cb_highpass, self.cb_highs, self.cb_mud, self.cb_bass,
+                   self.cb_boost, self.cb_trim):
             fixes.append(cb)
         root.append(fixes)
 
@@ -116,6 +119,14 @@ class Window(Gtk.ApplicationWindow):
         grid2.attach(self.compression, 1, 0, 1, 1)
         grid2.attach(Gtk.Label(label="Stereobreite %:", xalign=0), 0, 1, 1, 1)
         grid2.attach(self.width, 1, 1, 1, 1)
+        self.fade = Gtk.SpinButton.new_with_range(0, 15, 0.5)
+        self.fade.set_value(0)
+        self.fade.set_tooltip_text("0 = aus. Praktisch, wenn ein Suno-Song abrupt endet.")
+        fade_box = Gtk.Box(spacing=6)
+        fade_box.append(self.fade)
+        fade_box.append(Gtk.Label(label="Sekunden (0 = aus)"))
+        grid2.attach(Gtk.Label(label="Ausblenden am Ende:", xalign=0), 0, 2, 1, 1)
+        grid2.attach(fade_box, 1, 2, 1, 1)
 
         # --- Vorhören ------------------------------------------------------
         root.append(self._heading("4. Vorhören (A = Original, B = Master)"))
@@ -163,6 +174,9 @@ class Window(Gtk.ApplicationWindow):
         self.cb_mp3 = Gtk.CheckButton(label="MP3 320 kbps", active=True)
         for cb in (self.cb_wav, self.cb_flac, self.cb_mp3):
             out.append(cb)
+        self.cb_auto_batch = Gtk.CheckButton(label="Jeden Song automatisch einstellen")
+        self.cb_auto_batch.set_tooltip_text("Beim Mastern mehrerer Songs bekommt jeder seine eigene Empfehlung")
+        out.append(self.cb_auto_batch)
         self.dir_button = Gtk.Button(label="Zielordner …")
         self.dir_button.connect("clicked", self.on_pick_dir)
         out.append(self.dir_button)
@@ -219,6 +233,9 @@ class Window(Gtk.ApplicationWindow):
             tame_highs=self.cb_highs.get_active(),
             demud=self.cb_mud.get_active(),
             mono_bass=self.cb_bass.get_active(),
+            bass_boost=self.cb_boost.get_active(),
+            trim_silence=self.cb_trim.get_active(),
+            fade_out=self.fade.get_value(),
             compression=self.compression.get_value() / 100,
             width=self.width.get_value() / 100,
             reference=self.reference if name == REF_PRESET else None,
@@ -306,7 +323,8 @@ class Window(Gtk.ApplicationWindow):
         if self.preset_name() == REF_PRESET and not self.reference:
             self.write("Bitte einen Referenzsong wählen.")
             return
-        self._run_background(self._master_worker, list(self.files), settings)
+        self._run_background(self._master_worker, list(self.files), settings,
+                             self.cb_auto_batch.get_active())
 
     def on_about(self, _b) -> None:
         Gtk.AboutDialog(transient_for=self, modal=True, program_name="Klangschmiede",
@@ -338,7 +356,8 @@ class Window(Gtk.ApplicationWindow):
     def _apply_advice(self, adv, name) -> None:
         c = adv.changes
         for key, cb in (("highpass", self.cb_highpass), ("tame_highs", self.cb_highs),
-                        ("demud", self.cb_mud), ("mono_bass", self.cb_bass)):
+                        ("demud", self.cb_mud), ("mono_bass", self.cb_bass),
+                        ("bass_boost", self.cb_boost)):
             if key in c:
                 cb.set_active(bool(c[key]))
         if "compression" in c:
@@ -508,6 +527,8 @@ class Window(Gtk.ApplicationWindow):
             "highpass": self.cb_highpass, "highs": self.cb_highs, "mud": self.cb_mud,
             "bass": self.cb_bass, "wav": self.cb_wav, "flac": self.cb_flac, "mp3": self.cb_mp3,
             "level": self.cb_level, "compression": self.compression, "width": self.width,
+            "boost": self.cb_boost, "trim": self.cb_trim, "fade": self.fade,
+            "auto_batch": self.cb_auto_batch,
             "strength": self.strength, "pv_pos": self.pv_pos,
         }
 
@@ -574,7 +595,7 @@ class Window(Gtk.ApplicationWindow):
                 self._ui(self.write, f"{Path(f).name}: {e}")
         self._ui(self._finish, "Analyse fertig")
 
-    def _master_worker(self, files, settings) -> None:
+    def _master_worker(self, files, settings, auto=False) -> None:
         total = len(files)
         errors = 0
         for i, f in enumerate(files):
@@ -587,7 +608,14 @@ class Window(Gtk.ApplicationWindow):
 
             try:
                 before = analyze(f)
-                outs = master_file(f, out_dir, settings, progress)
+                song_settings = settings
+                if auto:
+                    progress("automatische Empfehlung …", 0.02)
+                    from .advisor import recommend
+                    adv = recommend(f)
+                    song_settings = replace(settings, **adv.changes)
+                    self._ui(self.write, f"• {name}: " + " ".join(adv.notes))
+                outs = master_file(f, out_dir, song_settings, progress)
                 first = next(iter(outs.values()))
                 after = analyze(str(first))
                 self._ui(self.write, f"✔ {name}\n   vorher:  {before.text()}\n   nachher: {after.text()}"

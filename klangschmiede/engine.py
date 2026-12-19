@@ -31,6 +31,9 @@ class Settings:
     tame_highs: bool = True        # scharfe Höhen / "Zischeln" zähmen
     demud: bool = True             # matschige Mitten (um 300 Hz) absenken
     mono_bass: bool = True         # Bass unter 120 Hz in Mono
+    bass_boost: bool = False       # dünnen Bass um 90 Hz anheben
+    trim_silence: bool = True      # Stille am Anfang/Ende entfernen
+    fade_out: float = 0.0          # Ausblenden am Ende in Sekunden (0 = aus)
     width: float = 1.0             # Stereobreite (1.0 = unverändert)
     compression: float = 0.5       # 0 = aus, 1 = kräftig
     # Referenz
@@ -77,8 +80,15 @@ def ffmpeg_bin() -> str:
     return exe
 
 
+STEP_TIMEOUT = 900  # Sekunden pro ffmpeg-Schritt, damit nichts ewig hängt
+
+
 def _run(args: list[str], input_bytes: bytes | None = None) -> subprocess.CompletedProcess:
-    proc = subprocess.run(args, input=input_bytes, capture_output=True)
+    try:
+        proc = subprocess.run(args, input=input_bytes, capture_output=True, timeout=STEP_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        raise EngineError(f"ffmpeg hat nach {STEP_TIMEOUT // 60} Minuten nicht geantwortet "
+                          "und wurde abgebrochen.") from None
     if proc.returncode != 0:
         tail = proc.stderr.decode(errors="replace").strip().splitlines()[-8:]
         raise EngineError("ffmpeg-Fehler:\n" + "\n".join(tail))
@@ -114,12 +124,33 @@ def analyze(path: str, prefilter: str = "") -> Analysis:
     )
 
 
-def build_chain(s: Settings) -> str:
+def silence_bounds(path: str, threshold_db: float = -60.0) -> tuple[float, float] | None:
+    """Liefert (Anfang, Ende) des hörbaren Teils oder None, wenn nichts zu kürzen ist."""
+    total = duration(path)
+    proc = _run([ffmpeg_bin(), "-hide_banner", "-nostats", "-i", path,
+                 "-af", f"silencedetect=n={threshold_db}dB:d=0.05", "-f", "null", "-"])
+    log = proc.stderr.decode(errors="replace")
+    starts = [float(v) for v in re.findall(r"silence_start: (-?[\d.]+)", log)]
+    ends = [float(v) for v in re.findall(r"silence_end: (-?[\d.]+)", log)]
+    begin, end = 0.0, total
+    if starts and starts[0] <= 0.01 and ends:
+        begin = ends[0]
+    if starts and (len(ends) < len(starts) or ends[-1] >= total - 0.05):
+        end = starts[-1]
+    if end - begin < 1.0 or (begin < 0.02 and end > total - 0.02):
+        return None
+    return begin, end
+
+
+def build_chain(s: Settings, bounds: tuple[float, float] | None = None) -> str:
     """Baut die Filterkette (ohne Lautheitsnormalisierung) als -filter_complex-Teil.
 
     Eingang [0:a], Ausgang [pre].
     """
     steps: list[str] = ["aformat=sample_fmts=fltp:channel_layouts=stereo"]
+    if bounds:
+        steps += [f"atrim=start={bounds[0]:.3f}:end={bounds[1] + 0.05:.3f}",
+                  "asetpts=PTS-STARTPTS", "afade=t=in:d=0.01"]
     if s.highpass:
         steps.append("highpass=f=30:poles=2")
     if s.demud:
@@ -127,6 +158,8 @@ def build_chain(s: Settings) -> str:
     if s.tame_highs:
         steps.append("deesser=i=0.35:m=0.5:f=0.5:s=o")
         steps.append("equalizer=f=9500:t=q:w=1.2:g=-2")
+    if s.bass_boost:
+        steps.append("bass=g=2.5:f=90:t=q:w=0.7")
     if s.compression > 0:
         c = max(0.0, min(1.0, s.compression))
         ratio = 1.5 + 2.5 * c
@@ -272,7 +305,8 @@ def master_file(
                                      strength=s.match_strength, sample_rate=s.sample_rate)
 
         say("Messung (Durchgang 1) …", 0.35)
-        chain = build_chain(s)
+        bounds = silence_bounds(work_input) if s.trim_silence else None
+        chain = build_chain(s, bounds)
         proc = _run([ff, "-hide_banner", "-nostats", "-i", work_input,
                      "-filter_complex", chain + ";[pre]" + _loudnorm(s, None) + "[out]",
                      "-map", "[out]", "-f", "null", "-"])
@@ -286,12 +320,18 @@ def master_file(
               + f",aresample={s.sample_rate}[out]",
               "-map", "[out]", "-c:a", "pcm_f32le", master_wav])
 
+        fade = []
+        if s.fade_out > 0:
+            length = duration(master_wav)
+            d = min(s.fade_out, length / 2)
+            fade = ["-af", f"afade=t=out:st={length - d:.3f}:d={d:.3f}:curve=qsin"]
+
         outputs = output_paths(src, out_dir, s.formats)
         for i, (fmt, dest) in enumerate(outputs.items()):
             say(f"Export {fmt.upper()} …", 0.8 + 0.2 * i / max(1, len(outputs)))
             # Titel/Interpret usw. aus der Originaldatei übernehmen, Cover weglassen
             _run([ff, "-hide_banner", "-nostats", "-y", "-i", master_wav, "-i", src,
-                  "-map", "0:a", "-map_metadata", "1", *FORMAT_ARGS[fmt][1], str(dest)])
+                  "-map", "0:a", "-map_metadata", "1", *fade, *FORMAT_ARGS[fmt][1], str(dest)])
         say("Fertig", 1.0)
         return outputs
     finally:

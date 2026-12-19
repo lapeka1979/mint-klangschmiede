@@ -4,13 +4,15 @@ Mastering für Suno-Songs unter Linux Mint, wie Mixea bei DistroKid, nur lokal u
 
 ## Was es macht
 
-0. **Automatisch einstellen**: analysiert den markierten Song (Frequenzbalance, Bass-Stereo, Dynamik), setzt Häkchen und Regler passend und erklärt im Protokoll, warum.
+0. **Automatisch einstellen**: analysiert den markierten Song (Frequenzbalance, Bass-Stereo, Dynamik), setzt Häkchen und Regler passend und erklärt im Protokoll, warum. Beim Stapelbetrieb kann jeder Song seine eigene Empfehlung bekommen („Jeden Song automatisch einstellen“).
 
 1. **Suno-Korrekturen** (einzeln abschaltbar)
    - Rumpeln unter 30 Hz entfernen
    - scharfe Höhen und „Zischeln“ zähmen (De-Esser und Absenkung um 9,5 kHz)
    - matschige Mitten um 300 Hz absenken
    - Bass unter 120 Hz in Mono
+   - dünnen Bass um 90 Hz anheben
+   - Stille am Anfang und Ende entfernen, optional am Ende ausblenden (Sekunden einstellbar)
 2. **Kompression** (stufenlos) und **Stereobreite**
 3. **Lautheit nach EBU R128** in zwei Durchgängen und **True-Peak-Limiter**
 4. **Vorhören (A/B)**: 30-Sekunden-Ausschnitt mit den aktuellen Einstellungen. Original und Master lassen sich an derselben Stelle umschalten, auf Wunsch gleich laut, damit man den Klang vergleicht und nicht nur die Lautstärke. Leertaste spielt ab, Taste A/B wechselt. Darunter zeigt eine **Frequenzkurve** Original und Master übereinander.
