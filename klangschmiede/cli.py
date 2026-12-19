@@ -32,7 +32,38 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--ziel", help="Ausgabeordner (Standard: Unterordner 'klangschmiede')")
     p.add_argument("--formate", default="wav,mp3", help="wav,flac,mp3")
     p.add_argument("--nur-analyse", action="store_true")
+    p.add_argument("--qualitaetsvergleich", metavar="MASTER",
+                   help="Original und vorhandenen Master ohne neue Bearbeitung vergleichen")
+    p.add_argument("--original-start", type=float, default=0, metavar="SEK")
+    p.add_argument("--master-start", type=float, default=0, metavar="SEK")
+    p.add_argument("--vergleich-dauer", type=float, metavar="SEK")
+    p.add_argument("--qualitaet-json", action="store_true", help="Qualitätsvergleich als JSON ausgeben")
     a = p.parse_args(argv)
+    if a.qualitaetsvergleich:
+        if len(a.dateien) != 1 or a.ueberwachen or a.varianten or a.profi_installieren:
+            p.error("--qualitaetsvergleich benötigt genau eine Originaldatei und einen Master.")
+        from .quality import compare_files
+        try:
+            report = compare_files(a.dateien[0], a.qualitaetsvergleich, a.original_start,
+                                   a.master_start, a.vergleich_dauer)
+            if a.qualitaet_json:
+                import json
+                data = report.json_data()
+                data.update(original_start=a.original_start, master_start=a.master_start,
+                            original_file=a.dateien[0], master_file=a.qualitaetsvergleich,
+                            automatic_alignment=False)
+                print(json.dumps(data, ensure_ascii=False, indent=2, allow_nan=False))
+            else:
+                print(f"Original: {a.dateien[0]} (ab {a.original_start:g} s)")
+                print(f"Master: {a.qualitaetsvergleich} (ab {a.master_start:g} s)")
+                print("Zeitversatz wird nicht automatisch ermittelt.")
+                print(report.text())
+            return 0
+        except (EngineError, OSError, ValueError) as e:
+            print(e, file=sys.stderr)
+            return 1
+    if a.qualitaet_json or a.original_start or a.master_start or a.vergleich_dauer is not None:
+        p.error("Vergleichsoptionen erfordern --qualitaetsvergleich.")
     if a.profi_installieren:
         from .stems import install
         try:

@@ -60,6 +60,41 @@ bei Bedarf mit bis zu drei erneuten Exportversuchen aus dem Float-Master
 korrigiert. Diese nutzen ausschließlich konstante Pegelabsenkung; der
 Originalmodus bleibt unberührt.
 
+## Version 2.2 – Messbarer Klangvergleich
+
+Nach einer Vorschau zeigt **Klangveränderungen und Empfehlung** die Messwerte für
+die gewählte B-Variante. Sie beziehen sich auf den gemeinsamen Ausschnitt vor der
+Lautheitsangleichung der Wiedergabe:
+
+- Peak/RMS (Crest) und Spanne aktiver 50-ms-RMS-Fenster (95. minus 10. Perzentil)
+- Frequenzenergie in sechs Bändern von Subbass bis Brillanz, relativ zur Gesamtenergie
+- Stereo-Seitenenergie, L/R-Korrelation, Kanalzahl und Abtastrate
+- integrierte Lautheit und True Peak
+- Hinweise bei deutlichen Änderungen und gegebenenfalls eine vorgeschlagene
+  halbierte Intensität für einen weiteren Hörvergleich
+
+Die Schwellen (z. B. 2 dB Dynamikverlust, 2,5 dB relative Bandänderung oder
+8 Prozentpunkte Seitenenergie) sind bewusst heuristisch. Sie sind keine
+Klangnote und keine Aussage, dass ein Genre zu viel Bass oder zu wenig
+Höhen hat. Reine Pegeländerungen verändern die energiebezogenen Werte
+nicht. Bei Stille oder zu wenig Signal sind Werte nicht messbar.
+Bei Mehrkanaldateien bezieht sich die Stereoanalyse auf den Downmix.
+
+**Vorhandenen Master analysieren …** vergleicht den markierten Originalsong
+direkt mit einer schon bearbeiteten Datei; beide werden nur gelesen.
+Die GUI vergleicht ab 0 s für die gemeinsame Dauer. Für einen bekannten
+Zeitversatz oder eine begrenzte Dauer gibt es die CLI:
+
+```bash
+mint-klangschmiede --cli original.wav --qualitaetsvergleich master.mp3
+mint-klangschmiede --cli original.wav --qualitaetsvergleich master.wav --original-start 1.2 --vergleich-dauer 30
+mint-klangschmiede --cli original.wav --qualitaetsvergleich master.wav --qualitaet-json
+```
+
+Der Zeitversatz wird nicht automatisch ermittelt; beide Dateien müssen
+inhaltlich zusammengehören. Die Analyse beweist nicht, welche Variante
+besser klingt.
+
 ## Was es macht
 
 0. **Automatisch einstellen**: analysiert den markierten Song (Frequenzbalance, Bass-Stereo, Dynamik), setzt Häkchen und Regler passend und erklärt im Protokoll, warum. Beim Stapelbetrieb kann jeder Song seine eigene Empfehlung bekommen („Jeden Song automatisch einstellen“).

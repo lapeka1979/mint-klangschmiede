@@ -5,12 +5,14 @@ import os
 import re
 import shutil
 import tempfile
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Callable
 
-from .engine import (Analysis, Settings, EngineError, FORMAT_ARGS, analyze, duration,
+from .engine import (Analysis, Settings, Cancelled, EngineError, FORMAT_ARGS, analyze, duration,
                      ffmpeg_bin, master_file, _run)
+
+from .quality import QualityReport, compare_signatures, signature
 
 ORIGINAL = "A Original"
 
@@ -28,6 +30,8 @@ class Comparison:
     source_start: float
     seconds: float
     folder: str
+    reports: dict[str, QualityReport] = field(default_factory=dict)
+    report_errors: dict[str, str] = field(default_factory=dict)
 
     @property
     def original(self) -> Path:
@@ -89,6 +93,29 @@ def render_comparison(src: str, variants: dict[str, Settings], start_fraction: f
                   "-t", f"{length:.6f}", "-map", "0:a:0", "-c:a", "pcm_f32le", str(clip)])
             clips[name] = clip
             analyses[name] = analyze(str(clip))
+        # Klangmessungen vor der A/B-Pegelangleichung und für alle
+        # Varianten auf exakt dem gleichen bereits ausgeschnittenen Zeitraum.
+        reports, report_errors = {}, {}
+        try:
+            original_signature = signature(str(clips[ORIGINAL]))
+            for name, settings in variants.items():
+                say(f"Qualitätsanalyse: {name}", 0.9)
+                try:
+                    reports[name] = compare_signatures(
+                        original_signature, signature(str(clips[name])),
+                        analyses[ORIGINAL], analyses[name],
+                        intensity=0 if settings.bypass else settings.intensity,
+                        true_peak_target=settings.true_peak,
+                        other_processing=(settings.stems or settings.fade_out > 0
+                                          or not settings.preserve_level or fmt == "mp3"))
+                except Cancelled:
+                    raise
+                except (EngineError, ValueError, MemoryError) as e:
+                    report_errors[name] = str(e)
+        except Cancelled:
+            raise
+        except (EngineError, ValueError, MemoryError) as e:
+            report_errors = dict.fromkeys(variants, str(e))
         # Stille ist nicht sinnvoll in LUFS angleichbar. Nie einen leisen Vergleich
         # durch künstliche Anhebung oder einen Limiter verändern.
         matched = level_match and all(a.lufs > -70 for a in analyses.values())
@@ -107,7 +134,7 @@ def render_comparison(src: str, variants: dict[str, Settings], start_fraction: f
                     clips[name] = adjusted
         say("Vergleich bereit", 1.0)
         return Comparison(src, clips, exports, analyses, full, gains, matched,
-                          fmt, start, length, folder)
+                          fmt, start, length, folder, reports, report_errors)
     except BaseException:
         shutil.rmtree(folder, ignore_errors=True)
         raise

@@ -1,5 +1,15 @@
 # Änderungsprotokoll
 
+## 2.2.0 – Messbarer Klangvergleich
+
+- Qualitätsberichte für jede A/B-Variante vor der Wiedergabe-Pegelangleichung.
+- Peak/RMS, Kurzzeit-RMS-Dynamik, relative Frequenzenergie, Seitenenergie und Stereokorrelation.
+- Vorsichtige Hinweise bei deutlichen Veränderungen, keine erfundene Klangnote.
+- Empfehlung einer schwächeren Intensität als zusätzlicher Hörtest, nicht als Qualitätsgarantie.
+- Analyse eines vorhandenen Masters neben dem Original ohne erneute Bearbeitung (GUI und CLI).
+- CLI unterstützt Startversatz, Vergleichsdauer und maschinenlesbare JSON-Ausgabe.
+- Exportwarnungen bleiben im GUI-Protokoll sichtbar.
+
 ## 2.1.0 – Hörvergleich
 
 - Vergleich der aktuellen Einstellung, Intelligent und eines wählbaren Profils in GTK.

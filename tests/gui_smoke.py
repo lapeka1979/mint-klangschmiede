@@ -101,6 +101,9 @@ def check(win, n):
         win.btn_b.set_active(True)
         win.on_play(None)
         result["ok"] = win.preview is not None and win.preview.master.exists()
+        if not win.preview.reports or not win.quality_expander.get_sensitive():
+            print("Qualitätsanalyse fehlt")
+            result["ok"] = False
         if len(win.variant_names) < 2:
             print("Vergleichsvarianten fehlen")
             result["ok"] = False

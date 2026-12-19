@@ -277,6 +277,20 @@ class Window(Gtk.ApplicationWindow):
         self.curve_area = Gtk.DrawingArea(content_height=170, hexpand=True)
         self.curve_area.set_draw_func(self.draw_curves)
         root.append(self.curve_area)
+        self.quality_summary = Gtk.Label(label="Qualitätsanalyse nach Vorschau verfügbar.", xalign=0, wrap=True)
+        self.quality_summary.add_css_class("dim-label")
+        root.append(self.quality_summary)
+        self.quality_expander = Gtk.Expander(label="Klangveränderungen und Empfehlung")
+        self.quality_details = Gtk.Label(xalign=0, wrap=True, selectable=True)
+        self.quality_details.set_margin_start(8)
+        self.quality_details.set_margin_top(6)
+        self.quality_expander.set_child(self.quality_details)
+        self.quality_expander.set_sensitive(False)
+        root.append(self.quality_expander)
+        self.external_quality_button = Gtk.Button(label="Vorhandenen Master analysieren …")
+        self.external_quality_button.set_tooltip_text("Markierten Song mit einer bereits bearbeiteten Datei vergleichen; keine neue Bearbeitung")
+        self.external_quality_button.connect("clicked", self.on_external_quality)
+        root.append(self.external_quality_button)
         keys = Gtk.EventControllerKey()
         keys.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
         keys.connect("key-pressed", self.on_key)
@@ -758,6 +772,69 @@ class Window(Gtk.ApplicationWindow):
             f"Original (ganzer Song): {pv.full_analyses[ORIGINAL].text()}\n"
             f"{name}: {pv.full_analyses[name].text()}\n{hint}")
 
+        report = pv.reports.get(name)
+        if report:
+            self.quality_summary.set_text(report.summary())
+            self.quality_details.set_text(report.text())
+            self.quality_expander.set_sensitive(True)
+        else:
+            self.quality_summary.set_text("Qualitätsanalyse nicht verfügbar.")
+            self.quality_details.set_text(pv.report_errors.get(name, "Keine Messdaten."))
+            self.quality_expander.set_sensitive(bool(pv.report_errors.get(name)))
+
+    def on_external_quality(self, _b):
+        if self.busy:
+            return
+        original = self._selected_file()
+        if not original:
+            self.write("Bitte zuerst den Originalsong in der Liste auswählen.")
+            return
+
+        def chosen(paths):
+            if paths and not self.busy and not self.closing:
+                self._run_background(self._external_quality_worker, original, paths[0])
+        self._open_files("Bereits bearbeiteten Master wählen", False, chosen)
+
+    def _external_quality_worker(self, original, master):
+        from .quality import compare_files
+        try:
+            self._ui(self.progress.set_text, "Vergleiche vorhandene Dateien …")
+            result = compare_files(original, master)
+            self._ui(self._show_external_quality, original, master, result)
+        except Cancelled:
+            self._ui(self.write, "Qualitätsvergleich abgebrochen.")
+        except (EngineError, OSError, ValueError, MemoryError) as e:
+            self._ui(self.write, f"Qualitätsvergleich fehlgeschlagen: {e}")
+        finally:
+            self._ui(self._finish, "Bereit")
+
+    def _show_external_quality(self, original, master, report):
+        if self.closing:
+            return
+        dialog = Gtk.Window(title="Qualitätsvergleich – vorhandene Dateien",
+                            transient_for=self, modal=True)
+        dialog.set_default_size(700, 620)
+        content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10,
+                          margin_start=14, margin_end=14, margin_top=14, margin_bottom=14)
+        title = Gtk.Label(label=f"Original: {Path(original).name}\nMaster: {Path(master).name}",
+                          xalign=0, wrap=True, selectable=True)
+        content.append(title)
+        hint = Gtk.Label(label="Beide Dateien ab 0 s, gemeinsamer Zeitraum. Bei geschnittenen Dateien "
+                               "muss der Zeitversatz für einen genauen Vergleich bekannt sein (CLI).",
+                         xalign=0, wrap=True)
+        hint.add_css_class("dim-label")
+        content.append(hint)
+        detail = Gtk.TextView(editable=False, cursor_visible=False, wrap_mode=Gtk.WrapMode.WORD_CHAR)
+        detail.get_buffer().set_text(report.text())
+        scroll = Gtk.ScrolledWindow(vexpand=True)
+        scroll.set_child(detail)
+        content.append(scroll)
+        close = Gtk.Button(label="Schließen", halign=Gtk.Align.END)
+        close.connect("clicked", lambda *_: dialog.close())
+        content.append(close)
+        dialog.set_child(content)
+        dialog.present()
+
     def on_variant_selected(self, *_args):
         if not self.players:
             return
@@ -1031,6 +1108,7 @@ class Window(Gtk.ApplicationWindow):
         self.cancel_event.clear()
         self.start.set_sensitive(False)
         self.compare_build.set_sensitive(False)
+        self.external_quality_button.set_sensitive(False)
         self.pv_build.set_sensitive(False)
         self.save_variant_button.set_sensitive(False)
         self.cancel.set_sensitive(True)
@@ -1053,6 +1131,7 @@ class Window(Gtk.ApplicationWindow):
         self.cancel.set_sensitive(False)
         self.pv_build.set_sensitive(True)
         self.compare_build.set_sensitive(True)
+        self.external_quality_button.set_sensitive(True)
         self.save_variant_button.set_sensitive(bool(self.players))
         self.progress.set_text(text)
 
@@ -1089,6 +1168,8 @@ class Window(Gtk.ApplicationWindow):
             def progress(msg, frac, i=i, name=name):
                 self._ui(self.progress.set_fraction, (i + frac) / total)
                 self._ui(self.progress.set_text, f"{name}: {msg}")
+                if msg.startswith("Hinweis:"):
+                    self._ui(self.write, f"⚠ {name}: {msg}")
 
             self._ui(self.set_status, f, "⏳ läuft …")
             try:
