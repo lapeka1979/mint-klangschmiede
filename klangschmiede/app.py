@@ -29,7 +29,7 @@ REF_PRESET = "Referenzsong angleichen"
 class Window(Gtk.ApplicationWindow):
     def __init__(self, app: Gtk.Application):
         super().__init__(application=app, title="Klangschmiede")
-        self.set_default_size(760, 720)
+        self.set_default_size(1180, 800)
         self.files: list[str] = []
         self.reference: str | None = None
         self.out_dir: str | None = None
@@ -46,14 +46,21 @@ class Window(Gtk.ApplicationWindow):
         header.pack_end(about)
         self.set_titlebar(header)
 
-        root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12,
-                       margin_top=12, margin_bottom=12, margin_start=12, margin_end=12)
+        # Zwei Spalten: links Songs/Ziel/Ausgabe/Protokoll, rechts Klang + Vorhören
+        columns = Gtk.Box(spacing=24, homogeneous=True, margin_top=12, margin_bottom=12,
+                          margin_start=16, margin_end=16)
+        left = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        right = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        columns.append(left)
+        columns.append(right)
+        self.columns = columns
         outer = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER)
-        outer.set_child(root)
+        outer.set_child(columns)
         self.set_child(outer)
+        root = left
 
         # --- Dateien -------------------------------------------------------
-        root.append(self._heading("1. Songs (MP3, M4A, WAV …) – auch per Drag & Drop"))
+        root.append(self._heading("Songs (MP3, M4A, WAV …) – auch per Drag & Drop"))
         self.listbox = Gtk.ListBox(selection_mode=Gtk.SelectionMode.SINGLE)
         self.listbox.set_placeholder(Gtk.Label(label="Noch keine Songs. Hierher ziehen oder „Hinzufügen“.",
                                                margin_top=20, margin_bottom=20))
@@ -76,7 +83,7 @@ class Window(Gtk.ApplicationWindow):
         root.append(row)
 
         # --- Preset --------------------------------------------------------
-        root.append(self._heading("2. Ziel"))
+        root.append(self._heading("Ziel"))
         grid = Gtk.Grid(column_spacing=12, row_spacing=8)
         root.append(grid)
         grid.attach(Gtk.Label(label="Preset:", xalign=0), 0, 0, 1, 1)
@@ -96,8 +103,9 @@ class Window(Gtk.ApplicationWindow):
         grid.attach(self.strength_label, 0, 2, 1, 1)
         grid.attach(self.strength, 1, 2, 1, 1)
 
-        # --- Korrekturen ---------------------------------------------------
-        root.append(self._heading("3. Suno-Korrekturen"))
+        # --- Korrekturen (rechte Spalte) ----------------------------------
+        root = right
+        root.append(self._heading("Klang – Suno-Korrekturen"))
         fixes = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, max_children_per_line=2)
         self.cb_highpass = Gtk.CheckButton(label="Rumpeln unter 30 Hz entfernen", active=True)
         self.cb_highs = Gtk.CheckButton(label="Scharfe Höhen / Zischeln zähmen", active=True)
@@ -134,7 +142,7 @@ class Window(Gtk.ApplicationWindow):
         grid2.attach(fade_box, 1, 2, 1, 1)
 
         # --- Vorhören ------------------------------------------------------
-        root.append(self._heading("4. Vorhören (A = Original, B = Master)"))
+        root.append(self._heading("Vorhören (A = Original, B = Master)"))
         pv = Gtk.Box(spacing=6)
         self.pv_build = Gtk.Button(label="Vorschau erstellen")
         self.pv_build.set_tooltip_text("30-Sekunden-Ausschnitt des markierten Songs mit den aktuellen Einstellungen")
@@ -157,7 +165,6 @@ class Window(Gtk.ApplicationWindow):
         self.pv_pos = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, 90, 5)
         self.pv_pos.set_value(40)
         self.pv_pos.set_hexpand(True)
-        self.pv_pos.set_format_value_func(lambda _s, v: f"{v:.0f} %")
         pv2.append(self.pv_pos)
         root.append(pv2)
         self.pv_info = Gtk.Label(label="Tipp: Leertaste spielt ab, Taste A/B wechselt.", xalign=0, wrap=True)
@@ -171,9 +178,12 @@ class Window(Gtk.ApplicationWindow):
         keys.connect("key-pressed", self.on_key)
         self.add_controller(keys)
 
-        # --- Ausgabe -------------------------------------------------------
-        root.append(self._heading("5. Ausgabe"))
+        # --- Ausgabe (linke Spalte) ---------------------------------------
+        root = left
+        root.append(self._heading("Ausgabe"))
         out = Gtk.Box(spacing=12)
+        opts = Gtk.Box(spacing=12)
+        dir_box = Gtk.Box(spacing=8)
         self.cb_wav = Gtk.CheckButton(label="WAV 24 Bit", active=True)
         self.cb_flac = Gtk.CheckButton(label="FLAC")
         self.cb_mp3 = Gtk.CheckButton(label="MP3 320 kbps", active=True)
@@ -183,18 +193,20 @@ class Window(Gtk.ApplicationWindow):
             out.append(cb)
         self.cb_auto_batch = Gtk.CheckButton(label="Jeden Song automatisch einstellen")
         self.cb_auto_batch.set_tooltip_text("Beim Mastern mehrerer Songs bekommt jeder seine eigene Empfehlung")
-        out.append(self.cb_auto_batch)
+        opts.append(self.cb_auto_batch)
         self.cb_album = Gtk.CheckButton(label="Album-Modus")
         self.cb_album.set_tooltip_text("Lautheitsunterschiede zwischen den Songs bleiben erhalten "
                                        "(Ballade bleibt leiser als der Party-Song, max. ±3 LU)")
-        out.append(self.cb_album)
+        opts.append(self.cb_album)
         self.dir_button = Gtk.Button(label="Zielordner …")
         self.dir_button.connect("clicked", self.on_pick_dir)
-        out.append(self.dir_button)
+        dir_box.append(self.dir_button)
         self.dir_label = Gtk.Label(label="Unterordner „klangschmiede“ neben dem Song",
                                    xalign=0, ellipsize=3, hexpand=True)
-        out.append(self.dir_label)
+        dir_box.append(self.dir_label)
         root.append(out)
+        root.append(opts)
+        root.append(dir_box)
 
         # --- Ordner überwachen --------------------------------------------
         watch_box = Gtk.Box(spacing=8)
@@ -234,10 +246,16 @@ class Window(Gtk.ApplicationWindow):
         root.append(self.progress)
 
         self.log = Gtk.TextView(editable=False, monospace=True, wrap_mode=Gtk.WrapMode.WORD_CHAR)
-        log_scroll = Gtk.ScrolledWindow(vexpand=True, min_content_height=120)
+        log_scroll = Gtk.ScrolledWindow(vexpand=True, min_content_height=180)
         log_scroll.set_child(self.log)
         root.append(log_scroll)
 
+        for scale, fmt in ((self.compression, "{:.0f} %"), (self.width, "{:.0f} %"),
+                           (self.strength, "{:.0f} %"), (self.pv_pos, "{:.0f} %")):
+            scale.set_draw_value(True)
+            scale.set_value_pos(Gtk.PositionType.RIGHT)
+            scale.set_digits(0)
+            scale.set_format_value_func(lambda _s, v, f=fmt: f.format(v))
         self.on_preset()
         self.load_settings()
 
