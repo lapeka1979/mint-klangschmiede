@@ -65,7 +65,8 @@ class Window(Gtk.ApplicationWindow):
 
         row = Gtk.Box(spacing=6)
         for label, cb in (("Hinzufügen …", self.on_add), ("Entfernen", self.on_remove),
-                          ("Analysieren", self.on_analyze)):
+                          ("Analysieren", self.on_analyze),
+                          ("Automatisch einstellen", self.on_auto)):
             b = Gtk.Button(label=label)
             b.connect("clicked", cb)
             row.append(b)
@@ -313,6 +314,40 @@ class Window(Gtk.ApplicationWindow):
                         comments="Mastering für Suno-Songs: Pegel, Klang, Stereobild.",
                         website="https://github.com/lapeka1979/mint-klangschmiede",
                         license_type=Gtk.License.MIT_X11).present()
+
+    # ------------------------------------------------------------- empfehlung
+    def on_auto(self, _b) -> None:
+        src = self._selected_file()
+        if not src:
+            self.write("Bitte zuerst einen Song hinzufügen.")
+            return
+        if not self.busy:
+            self._run_background(self._auto_worker, src)
+
+    def _auto_worker(self, src) -> None:
+        self._ui(self.progress.set_text, f"Analysiere {Path(src).name} …")
+        self._ui(self.progress.pulse)
+        try:
+            from .advisor import recommend
+            adv = recommend(src)
+            self._ui(self._apply_advice, adv, Path(src).name)
+        except Exception as e:
+            self._ui(self.write, f"Automatische Einstellung fehlgeschlagen: {e}")
+        self._ui(self._finish, "Bereit")
+
+    def _apply_advice(self, adv, name) -> None:
+        c = adv.changes
+        for key, cb in (("highpass", self.cb_highpass), ("tame_highs", self.cb_highs),
+                        ("demud", self.cb_mud), ("mono_bass", self.cb_bass)):
+            if key in c:
+                cb.set_active(bool(c[key]))
+        if "compression" in c:
+            self.compression.set_value(c["compression"] * 100)
+        if "width" in c:
+            self.width.set_value(c["width"] * 100)
+        self.write(f"Empfehlung für {name}:\n  • " + "\n  • ".join(adv.notes)
+                   + "\n  → Einstellungen übernommen. Mit „Vorschau erstellen“ anhören.")
+        self.last_advice = adv
 
     # -------------------------------------------------------------- vorhören
     def _selected_file(self) -> str | None:

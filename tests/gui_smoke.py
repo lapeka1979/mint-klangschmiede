@@ -17,6 +17,13 @@ result = {"ok": False}
 def start():
     win = app.props.active_window
     win.add_files([song])
+    win._auto_worker(song)          # Empfehlung (synchron im Test)
+    while GLib.MainContext.default().iteration(False):
+        pass
+    if getattr(win, "last_advice", None) is None:
+        print("Empfehlung fehlt")
+        app.quit()
+        return False
     win.on_build_preview(None)
     GLib.timeout_add(500, check, win, 0)
     return False

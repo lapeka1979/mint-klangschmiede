@@ -79,6 +79,27 @@ class EngineTest(unittest.TestCase):
         self.assertAlmostEqual(f[0], 20, delta=0.1)
         self.assertTrue((db == db).all())  # keine NaN
 
+    def _noise(self, name, flt, stereo="-ac 2"):
+        out = self.dir / f"{name}.mp3"
+        cmd = ["ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi", "-i",
+               "anoisesrc=d=10:c=pink:a=0.2", "-af", flt] + stereo.split() + [str(out)]
+        subprocess.run(cmd, check=True)
+        return str(out)
+
+    def test_empfehlung(self):
+        from klangschmiede.advisor import recommend
+        neutral = recommend(self._noise("neutral", "volume=1"))
+        self.assertFalse(neutral.changes["demud"])
+        self.assertFalse(neutral.changes["tame_highs"])
+        self.assertEqual(neutral.changes["width"], 1.15)  # mono-Rauschen -> breiter
+        self.assertTrue(recommend(self._noise("scharf", "equalizer=f=7000:t=q:w=1:g=9")).changes["tame_highs"])
+        self.assertTrue(recommend(self._noise("matschig", "equalizer=f=300:t=q:w=1:g=9")).changes["demud"])
+        # Bass, der links und rechts verschieden ist -> Mono-Bass empfehlen
+        wide = self.dir / "breitbass.mp3"
+        subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi", "-i",
+                        "aevalsrc='0.4*sin(2*PI*60*t)|0.4*sin(2*PI*60*t+2)':d=8", str(wide)], check=True)
+        self.assertTrue(recommend(str(wide)).changes["mono_bass"])
+
 
 if __name__ == "__main__":
     unittest.main()
