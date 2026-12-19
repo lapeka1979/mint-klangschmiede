@@ -48,7 +48,7 @@ Alle Einstellungen werden beim Schließen gespeichert (`~/.config/mint-klangschm
 sudo apt install ./mint-klangschmiede_*_all.deb
 ```
 
-Danach steht „Klangschmiede“ im Menü. Songs können per Drag & Drop oder über „Öffnen mit“ hineingegeben werden.
+Danach steht „Klangschmiede“ im Menü. Songs können per Drag & Drop (auch ganze Ordner), über „Ordner …“ oder über „Öffnen mit“ hineingegeben werden. In der Songliste steht neben jedem Song sein Status (Lautheit, läuft, fertig mit vorher → nachher, Fehler). Der Ordner-Knopf neben „Abbrechen“ öffnet die fertigen Dateien im Dateimanager.
 
 ## Ordner überwachen
 

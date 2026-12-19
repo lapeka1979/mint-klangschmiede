@@ -5,6 +5,7 @@ Aufruf in CI: xvfb-run -a python3 tests/gui_smoke.py song.mp3
 
 import os
 import sys
+from pathlib import Path
 
 from gi.repository import GLib
 
@@ -62,6 +63,22 @@ def start():
     win.watch_switch.set_active(False)
     if found != [os.path.join(wdir, "neu.mp3")]:
         print("Ordnerüberwachung hat neue Datei nicht erkannt")
+        app.quit()
+        return False
+    # Status in der Liste + Ordner hinzufügen
+    st = win.status_labels[song].get_text()
+    if "LUFS" not in st and "abgebrochen" not in st:
+        print("Status in der Songliste fehlt:", st)
+        app.quit()
+        return False
+    fdir = tempfile.mkdtemp()
+    os.makedirs(os.path.join(fdir, "unter", "klangschmiede"))
+    shutil.copy(song, os.path.join(fdir, "a.mp3"))
+    shutil.copy(song, os.path.join(fdir, "unter", "b.m4a"))
+    shutil.copy(song, os.path.join(fdir, "unter", "klangschmiede", "a_klangschmiede.mp3"))
+    found = win.expand_paths([fdir])
+    if [Path(p).name for p in found] != ["a.mp3", "b.m4a"]:
+        print("Ordner-Erweiterung falsch:", found)
         app.quit()
         return False
     win.on_build_preview(None)

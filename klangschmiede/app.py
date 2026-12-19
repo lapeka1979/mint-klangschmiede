@@ -35,6 +35,8 @@ class Window(Gtk.ApplicationWindow):
         self.out_dir: str | None = None
         self.busy = False
         self.cancel_event = threading.Event()
+        self.status_labels: dict[str, Gtk.Label] = {}
+        self.last_out_dir: str | None = None
         self.preview = None
         self.players: dict[str, Gtk.MediaFile] = {}
         self.curves = None
@@ -74,7 +76,8 @@ class Window(Gtk.ApplicationWindow):
         frame.add_controller(drop)
 
         row = Gtk.Box(spacing=6)
-        for label, cb in (("Hinzufügen …", self.on_add), ("Entfernen", self.on_remove),
+        for label, cb in (("Hinzufügen …", self.on_add), ("Ordner …", self.on_add_folder),
+                          ("Entfernen", self.on_remove),
                           ("Analysieren", self.on_analyze),
                           ("Automatisch einstellen", self.on_auto)):
             b = Gtk.Button(label=label)
@@ -242,6 +245,10 @@ class Window(Gtk.ApplicationWindow):
         self.start.set_hexpand(True)
         run_box.append(self.start)
         run_box.append(self.cancel)
+        self.open_result = Gtk.Button(icon_name="folder-open-symbolic", sensitive=False,
+                                      tooltip_text="Ordner mit den fertigen Songs öffnen")
+        self.open_result.connect("clicked", self.on_open_result)
+        run_box.append(self.open_result)
         root.append(run_box)
         self.progress = Gtk.ProgressBar(show_text=True, text="Bereit")
         root.append(self.progress)
@@ -273,12 +280,39 @@ class Window(Gtk.ApplicationWindow):
         buf.insert(buf.get_end_iter(), text + "\n")
         self.log.scroll_to_iter(buf.get_end_iter(), 0, False, 0, 0)
 
-    def add_files(self, paths) -> None:
+    @staticmethod
+    def expand_paths(paths) -> list[str]:
+        """Dateien direkt, Ordner rekursiv (ohne eigene Ausgabeordner „klangschmiede“)."""
+        out = []
         for p in paths:
-            if p and Path(p).suffix.lower() in AUDIO_EXT and p not in self.files:
-                self.files.append(p)
-                self.listbox.append(Gtk.Label(label=Path(p).name, xalign=0,
-                                              margin_start=8, margin_top=4, margin_bottom=4))
+            if not p:
+                continue
+            if os.path.isdir(p):
+                for base, dirs, names in os.walk(p):
+                    dirs[:] = sorted(d for d in dirs if d != "klangschmiede" and not d.startswith("."))
+                    out += [os.path.join(base, n) for n in sorted(names)
+                            if "_klangschmiede" not in n]
+            else:
+                out.append(p)
+        return [p for p in out if Path(p).suffix.lower() in AUDIO_EXT]
+
+    def add_files(self, paths) -> None:
+        for p in self.expand_paths(paths):
+            if p in self.files:
+                continue
+            self.files.append(p)
+            row = Gtk.Box(spacing=8, margin_start=8, margin_end=8, margin_top=4, margin_bottom=4)
+            row.append(Gtk.Label(label=Path(p).name, xalign=0, hexpand=True, ellipsize=3))
+            status = Gtk.Label(label="", xalign=1)
+            status.add_css_class("dim-label")
+            row.append(status)
+            self.status_labels[p] = status
+            self.listbox.append(row)
+
+    def set_status(self, path: str, text: str) -> None:
+        label = self.status_labels.get(path)
+        if label is not None:
+            label.set_text(text)
 
     def preset_name(self) -> str:
         return list(PRESETS)[self.preset.get_selected()]
@@ -308,6 +342,7 @@ class Window(Gtk.ApplicationWindow):
 
     def _open_files(self, title: str, multiple: bool, callback) -> None:
         dialog = Gtk.FileDialog(title=title)
+        dialog.set_accept_label("Hinzufügen")
         flt = Gtk.FileFilter(name="Audio")
         for ext in sorted(AUDIO_EXT):
             flt.add_suffix(ext.lstrip("."))
@@ -338,10 +373,25 @@ class Window(Gtk.ApplicationWindow):
     def on_add(self, _b) -> None:
         self._open_files("Songs hinzufügen", True, self.add_files)
 
+    def on_add_folder(self, _b) -> None:
+        dialog = Gtk.FileDialog(title="Ordner mit Songs hinzufügen")
+
+        def done(dlg, res):
+            try:
+                self.add_files([dlg.select_folder_finish(res).get_path()])
+            except GLib.Error:
+                pass
+        dialog.select_folder(self, None, done)
+
+    def on_open_result(self, _b) -> None:
+        if self.last_out_dir and os.path.isdir(self.last_out_dir):
+            Gtk.FileLauncher(file=Gio.File.new_for_path(self.last_out_dir)).launch(self, None, None)
+
     def on_remove(self, _b) -> None:
         row = self.listbox.get_selected_row()
         if row is not None:
-            del self.files[row.get_index()]
+            path = self.files.pop(row.get_index())
+            self.status_labels.pop(path, None)
             self.listbox.remove(row)
 
     def on_preset(self, *_args) -> None:
@@ -719,7 +769,9 @@ class Window(Gtk.ApplicationWindow):
     def _analyze_worker(self, files) -> None:
         for f in files:
             try:
-                self._ui(self.write, f"{Path(f).name}: {analyze(f).text()}")
+                an = analyze(f)
+                self._ui(self.write, f"{Path(f).name}: {an.text()}")
+                self._ui(self.set_status, f, f"{an.lufs:.1f} LUFS")
             except EngineError as e:
                 self._ui(self.write, f"{Path(f).name}: {e}")
         self._ui(self._finish, "Analyse fertig")
@@ -748,6 +800,7 @@ class Window(Gtk.ApplicationWindow):
                 self._ui(self.progress.set_fraction, (i + frac) / total)
                 self._ui(self.progress.set_text, f"{name}: {msg}")
 
+            self._ui(self.set_status, f, "⏳ läuft …")
             try:
                 before = analyze(f)
                 song_settings = settings
@@ -764,13 +817,18 @@ class Window(Gtk.ApplicationWindow):
                 after = analyze(str(first))
                 self._ui(self.write, f"✔ {name}\n   vorher:  {before.text()}\n   nachher: {after.text()}"
                                      f"\n   → {first.parent}")
+                self._ui(self.set_status, f, f"✔ {before.lufs:.1f} → {after.lufs:.1f} LUFS")
+                self.last_out_dir = str(first.parent)
+                self._ui(self.open_result.set_sensitive, True)
             except Cancelled:
                 self._ui(self.write, f"■ Abgebrochen bei {name}. Fertige Songs bleiben erhalten.")
+                self._ui(self.set_status, f, "■ abgebrochen")
                 self._ui(self._finish, "Abgebrochen")
                 return
             except EngineError as e:
                 errors += 1
                 self._ui(self.write, f"✘ {name}: {e}")
+                self._ui(self.set_status, f, "✘ Fehler")
         self._ui(self.progress.set_fraction, 1.0)
         self._ui(self._finish, "Fertig" if not errors else f"Fertig, {errors} Fehler")
 
