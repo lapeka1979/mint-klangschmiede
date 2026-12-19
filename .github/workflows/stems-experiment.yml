@@ -1,44 +1,37 @@
-name: Stem-Experiment
+name: Restaurierungs-Experiment
 on:
   push:
     branches: [stems-experiment]
 jobs:
-  try:
+  apollo:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        tool: [demucs]
+    timeout-minutes: 40
     steps:
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg python3-venv
-      - name: venv + Installation
+      - name: Installation
         run: |
-          /usr/bin/python3 --version
           /usr/bin/python3 -m venv /tmp/venv
           /tmp/venv/bin/pip install -q --upgrade pip
           /tmp/venv/bin/pip install -q torch torchaudio --index-url https://download.pytorch.org/whl/cpu
-          if [ "${{ matrix.tool }}" = demucs ]; then
-            /tmp/venv/bin/pip install demucs numpy soundfile 2>&1 | tail -3
-          else
-            /tmp/venv/bin/pip install "audio-separator[cpu]" 2>&1 | tail -5
-          fi
-          /tmp/venv/bin/pip list 2>/dev/null | grep -iE "torch|demucs|separator|onnx|numpy"
+          /tmp/venv/bin/pip install -q "audio-separator[cpu]" audioread 2>&1 | tail -3
+          /tmp/venv/bin/pip list 2>/dev/null | grep -iE "^(torch|audio-separator|onnxruntime) "
           du -sh /tmp/venv
-      - name: Trennung testen
+      - name: Modelle mit Apollo/Restaurierung
         run: |
-          ffmpeg -loglevel error -f lavfi -i "aevalsrc='0.3*sin(2*PI*110*t)+0.2*sin(2*PI*440*t)*gt(sin(2*PI*2*t),0)':d=20" -ac 2 -ar 44100 /tmp/song.wav
+          /tmp/venv/bin/audio-separator --list_models 2>&1 | grep -iE "apollo|restor|upscal|denois|lossy|mp3" | head -30 || true
+      - name: Restaurierung testen
+        run: |
           cd /tmp
-          START=$(date +%s)
-          if [ "${{ matrix.tool }}" = demucs ]; then
-            /tmp/venv/bin/python -m demucs -n htdemucs -o /tmp/out /tmp/song.wav 2>&1 | tail -15
-            echo "--- zweiter Lauf (Modell schon geladen)"
-            S2=$(date +%s); /tmp/venv/bin/python -m demucs -n htdemucs -o /tmp/out /tmp/song.wav >/dev/null 2>&1; echo "Dauer2: $(( $(date +%s) - S2 )) s"
-            du -sh ~/.cache/torch 2>/dev/null
-          else
-            /tmp/venv/bin/audio-separator /tmp/song.wav --model_filename htdemucs_ft.yaml --output_dir /tmp/out 2>&1 | tail -8 || true
-            /tmp/venv/bin/audio-separator /tmp/song.wav --output_dir /tmp/out2 2>&1 | tail -8 || true
-          fi
-          echo "Dauer: $(( $(date +%s) - START )) s für 20 s Audio"
-          find /tmp/out* -type f | head -20
-          nproc
+          ffmpeg -loglevel error -f lavfi -i "anoisesrc=d=10:c=pink:a=0.2" -f lavfi -i "aevalsrc='0.2*sin(2*PI*440*t)':d=10" -filter_complex "[0][1]amix=inputs=2,lowpass=f=15000:poles=2,lowpass=f=15000:poles=2" -ac 2 -ar 44100 -b:a 128k /tmp/lossy.mp3
+          for m in $(/tmp/venv/bin/audio-separator --list_models 2>&1 | grep -ioE "apollo[a-z0-9_.-]*\.(ckpt|pth|yaml)" | sort -u | head -3); do
+            echo "=== Modell $m"
+            S=$(date +%s)
+            /tmp/venv/bin/audio-separator /tmp/lossy.mp3 --model_filename "$m" --output_dir "/tmp/out_$m" --output_format WAV 2>&1 | tail -4
+            echo "Dauer: $(( $(date +%s) - S )) s für 10 s Audio"
+            ls -la "/tmp/out_$m" 2>/dev/null
+            for f in /tmp/out_$m/*.wav; do
+              [ -f "$f" ] || continue
+              ffmpeg -hide_banner -i "$f" -af "highpass=f=16000,highpass=f=16000,astats=measure_overall=RMS_level:measure_perchannel=none" -f null - 2>&1 | grep "RMS level" | tail -1 | sed "s|.*dB:|über 16k: |"
+            done
+          done
+          ffmpeg -hide_banner -i /tmp/lossy.mp3 -af "highpass=f=16000,highpass=f=16000,astats=measure_overall=RMS_level:measure_perchannel=none" -f null - 2>&1 | grep "RMS level" | tail -1 | sed "s|.*dB:|ORIGINAL über 16k: |"
