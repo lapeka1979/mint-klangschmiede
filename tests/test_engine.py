@@ -126,6 +126,35 @@ class EngineTest(unittest.TestCase):
         self.assertIn("bass=g=2.5", build_chain(replace(PRESETS["Streaming (−14 LUFS)"], bass_boost=True)))
         self.assertNotIn("bass=g", build_chain(PRESETS["Streaming (−14 LUFS)"]))
 
+    def test_wav16(self):
+        s = replace(PRESETS["Streaming (−14 LUFS)"], formats=("wav", "wav16"))
+        outs = master_file(str(self.song), str(self.dir / "w16"), s)
+        probe = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=codec_name",
+                                "-of", "csv=p=0", str(outs["wav16"])], capture_output=True, text=True)
+        self.assertEqual(probe.stdout.strip(), "pcm_s16le")
+        self.assertTrue(outs["wav16"].name.endswith("_16bit.wav"))
+
+    def test_album(self):
+        from klangschmiede.engine import album_targets
+        quiet_song = self._noise("ballade", "volume=-20dB")
+        loud_song = self._noise("party", "volume=0dB")
+        t = album_targets([quiet_song, loud_song], PRESETS["Streaming (−14 LUFS)"])
+        self.assertLess(t[quiet_song], t[loud_song])
+        self.assertAlmostEqual((t[quiet_song] + t[loud_song]) / 2, -14, delta=0.2)
+        self.assertGreaterEqual(t[quiet_song], -17.0)
+
+    def test_abbrechen(self):
+        import threading
+        from klangschmiede.engine import Cancelled, set_cancel_event
+        ev = threading.Event()
+        ev.set()
+        set_cancel_event(ev)
+        try:
+            with self.assertRaises(Cancelled):
+                master_file(str(self.song), str(self.dir / "abbruch"), PRESETS["Streaming (−14 LUFS)"])
+        finally:
+            set_cancel_event(None)
+
 
 if __name__ == "__main__":
     unittest.main()

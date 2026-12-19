@@ -12,9 +12,14 @@ import re
 import shutil
 import subprocess
 import tempfile
+import threading
+import time
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Callable
+
+# Formate, die vor dem Speichern noch ein eigenes Filter brauchen
+FORMAT_FILTER = {"wav16": "aresample=osf=s16:dither_method=triangular_hp"}
 
 AUDIO_EXT = {".mp3", ".m4a", ".aac", ".wav", ".flac", ".ogg", ".opus"}
 
@@ -53,6 +58,7 @@ PRESETS: dict[str, Settings] = {
 
 FORMAT_ARGS = {
     "wav": (".wav", ["-c:a", "pcm_s24le"]),
+    "wav16": ("_16bit.wav", ["-c:a", "pcm_s16le"]),
     "flac": (".flac", ["-c:a", "flac", "-sample_fmt", "s32"]),
     "mp3": (".mp3", ["-c:a", "libmp3lame", "-b:a", "320k"]),
 }
@@ -83,12 +89,48 @@ def ffmpeg_bin() -> str:
 STEP_TIMEOUT = 900  # Sekunden pro ffmpeg-Schritt, damit nichts ewig hängt
 
 
+class Cancelled(EngineError):
+    """Der Benutzer hat abgebrochen."""
+
+
+_local = threading.local()
+
+
+def set_cancel_event(event: threading.Event | None) -> None:
+    """Abbruch-Signal für alle ffmpeg-Aufrufe im aktuellen Thread."""
+    _local.cancel = event
+
+
+def _cancelled() -> bool:
+    ev = getattr(_local, "cancel", None)
+    return bool(ev and ev.is_set())
+
+
+def _proc(args: list[str], input_bytes: bytes | None = None) -> subprocess.CompletedProcess:
+    """Wie subprocess.run, aber abbrechbar und mit Zeitlimit."""
+    if _cancelled():
+        raise Cancelled("Abgebrochen.")
+    p = subprocess.Popen(args, stdin=subprocess.PIPE if input_bytes is not None else subprocess.DEVNULL,
+                         stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    deadline = time.monotonic() + STEP_TIMEOUT
+    feed = input_bytes
+    while True:
+        try:
+            out, err = p.communicate(feed, timeout=0.3)
+            return subprocess.CompletedProcess(args, p.returncode, out, err)
+        except subprocess.TimeoutExpired:
+            feed = None  # Eingabe wurde bereits übergeben
+            if _cancelled() or time.monotonic() > deadline:
+                p.kill()
+                p.communicate()
+                if _cancelled():
+                    raise Cancelled("Abgebrochen.") from None
+                raise EngineError(f"ffmpeg hat nach {STEP_TIMEOUT // 60} Minuten nicht "
+                                  "geantwortet und wurde abgebrochen.") from None
+
+
 def _run(args: list[str], input_bytes: bytes | None = None) -> subprocess.CompletedProcess:
-    try:
-        proc = subprocess.run(args, input=input_bytes, capture_output=True, timeout=STEP_TIMEOUT)
-    except subprocess.TimeoutExpired:
-        raise EngineError(f"ffmpeg hat nach {STEP_TIMEOUT // 60} Minuten nicht geantwortet "
-                          "und wurde abgebrochen.") from None
+    proc = _proc(args, input_bytes)
     if proc.returncode != 0:
         tail = proc.stderr.decode(errors="replace").strip().splitlines()[-8:]
         raise EngineError("ffmpeg-Fehler:\n" + "\n".join(tail))
@@ -195,6 +237,11 @@ def _loudnorm(s: Settings, measured: dict | None) -> str:
         + f":measured_LRA={measured['input_lra']}:measured_thresh={measured['input_thresh']}"
         + f":offset={measured['target_offset']}:linear=true:print_format=summary"
     )
+
+
+def _filters(*parts: str | None) -> list[str]:
+    chain = ",".join(p for p in parts if p)
+    return ["-af", chain] if chain else []
 
 
 def output_paths(src: str, out_dir: str, formats: tuple[str, ...]) -> dict[str, Path]:
@@ -320,19 +367,47 @@ def master_file(
               + f",aresample={s.sample_rate}[out]",
               "-map", "[out]", "-c:a", "pcm_f32le", master_wav])
 
-        fade = []
+        fade = None
         if s.fade_out > 0:
             length = duration(master_wav)
             d = min(s.fade_out, length / 2)
-            fade = ["-af", f"afade=t=out:st={length - d:.3f}:d={d:.3f}:curve=qsin"]
+            fade = f"afade=t=out:st={length - d:.3f}:d={d:.3f}:curve=qsin"
 
         outputs = output_paths(src, out_dir, s.formats)
         for i, (fmt, dest) in enumerate(outputs.items()):
             say(f"Export {fmt.upper()} …", 0.8 + 0.2 * i / max(1, len(outputs)))
             # Titel/Interpret usw. aus der Originaldatei übernehmen, Cover weglassen
             _run([ff, "-hide_banner", "-nostats", "-y", "-i", master_wav, "-i", src,
-                  "-map", "0:a", "-map_metadata", "1", *fade, *FORMAT_ARGS[fmt][1], str(dest)])
+                  "-map", "0:a", "-map_metadata", "1", *_filters(fade, FORMAT_FILTER.get(fmt)),
+                  *FORMAT_ARGS[fmt][1], str(dest)])
         say("Fertig", 1.0)
         return outputs
     finally:
         shutil.rmtree(tmpdir, ignore_errors=True)
+
+
+ALBUM_MAX_SPREAD = 3.0  # LU: so weit dürfen Songs im Album vom Ziel abweichen
+
+
+def album_targets(files: list[str], settings: Settings,
+                  progress: Callable[[str, float], None] | None = None) -> dict[str, float]:
+    """Album-Modus: Lautheitsunterschiede zwischen den Songs bleiben erhalten.
+
+    Jeder Song wird mit der Filterkette gemessen. Der Durchschnitt landet auf dem
+    Ziel, jeder Song behält seinen Abstand dazu (begrenzt auf ±3 LU). Eine
+    ruhige Ballade bleibt so leiser als der Party-Song.
+    """
+    say = progress or (lambda msg, frac: None)
+    measured: dict[str, float] = {}
+    for i, f in enumerate(files):
+        say(f"Album-Messung {i + 1}/{len(files)}: {Path(f).name}", i / max(1, len(files)))
+        bounds = silence_bounds(f) if settings.trim_silence else None
+        proc = _run([ffmpeg_bin(), "-hide_banner", "-nostats", "-i", f,
+                     "-filter_complex", build_chain(settings, bounds)
+                     + ";[pre]loudnorm=print_format=json[out]",
+                     "-map", "[out]", "-f", "null", "-"])
+        measured[f] = _num(_parse_loudnorm(proc.stderr.decode(errors="replace")).get("input_i"), -70.0)
+    mean = sum(measured.values()) / len(measured)
+    return {f: round(settings.target_lufs
+                     + max(-ALBUM_MAX_SPREAD, min(ALBUM_MAX_SPREAD, v - mean)), 1)
+            for f, v in measured.items()}

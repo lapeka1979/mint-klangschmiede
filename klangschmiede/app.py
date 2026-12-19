@@ -16,7 +16,8 @@ gi.require_version("Gdk", "4.0")
 from gi.repository import Gdk, Gio, GLib, Gtk  # noqa: E402
 
 from . import __version__  # noqa: E402
-from .engine import AUDIO_EXT, PRESETS, EngineError, analyze, master_file, render_preview  # noqa: E402
+from .engine import (AUDIO_EXT, PRESETS, Cancelled, EngineError, album_targets, analyze,  # noqa: E402
+                     master_file, render_preview, set_cancel_event)  # noqa: E402
 
 APP_ID = "de.lapeka.Klangschmiede"
 CONFIG = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"),
@@ -32,6 +33,7 @@ class Window(Gtk.ApplicationWindow):
         self.reference: str | None = None
         self.out_dir: str | None = None
         self.busy = False
+        self.cancel_event = threading.Event()
         self.preview = None
         self.players: dict[str, Gtk.MediaFile] = {}
         self.curves = None
@@ -172,11 +174,17 @@ class Window(Gtk.ApplicationWindow):
         self.cb_wav = Gtk.CheckButton(label="WAV 24 Bit", active=True)
         self.cb_flac = Gtk.CheckButton(label="FLAC")
         self.cb_mp3 = Gtk.CheckButton(label="MP3 320 kbps", active=True)
-        for cb in (self.cb_wav, self.cb_flac, self.cb_mp3):
+        self.cb_wav16 = Gtk.CheckButton(label="WAV 16 Bit")
+        self.cb_wav16.set_tooltip_text("Mit Dither – für DistroKid & Co., falls 16 Bit verlangt wird")
+        for cb in (self.cb_wav, self.cb_wav16, self.cb_flac, self.cb_mp3):
             out.append(cb)
         self.cb_auto_batch = Gtk.CheckButton(label="Jeden Song automatisch einstellen")
         self.cb_auto_batch.set_tooltip_text("Beim Mastern mehrerer Songs bekommt jeder seine eigene Empfehlung")
         out.append(self.cb_auto_batch)
+        self.cb_album = Gtk.CheckButton(label="Album-Modus")
+        self.cb_album.set_tooltip_text("Lautheitsunterschiede zwischen den Songs bleiben erhalten "
+                                       "(Ballade bleibt leiser als der Party-Song, max. ±3 LU)")
+        out.append(self.cb_album)
         self.dir_button = Gtk.Button(label="Zielordner …")
         self.dir_button.connect("clicked", self.on_pick_dir)
         out.append(self.dir_button)
@@ -189,7 +197,15 @@ class Window(Gtk.ApplicationWindow):
         self.start = Gtk.Button(label="Mastern starten")
         self.start.add_css_class("suggested-action")
         self.start.connect("clicked", self.on_start)
-        root.append(self.start)
+        self.cancel = Gtk.Button(label="Abbrechen", sensitive=False)
+        self.cancel.add_css_class("destructive-action")
+        self.cancel.connect("clicked", lambda _b: (self.cancel_event.set(),
+                                                   self.progress.set_text("Wird abgebrochen …")))
+        run_box = Gtk.Box(spacing=6, homogeneous=False)
+        self.start.set_hexpand(True)
+        run_box.append(self.start)
+        run_box.append(self.cancel)
+        root.append(run_box)
         self.progress = Gtk.ProgressBar(show_text=True, text="Bereit")
         root.append(self.progress)
 
@@ -224,8 +240,9 @@ class Window(Gtk.ApplicationWindow):
         return list(PRESETS)[self.preset.get_selected()]
 
     def current_settings(self):
-        formats = tuple(f for f, cb in (("wav", self.cb_wav), ("flac", self.cb_flac),
-                                        ("mp3", self.cb_mp3)) if cb.get_active())
+        formats = tuple(f for f, cb in (("wav", self.cb_wav), ("wav16", self.cb_wav16),
+                                        ("flac", self.cb_flac), ("mp3", self.cb_mp3))
+                        if cb.get_active())
         name = self.preset_name()
         return replace(
             PRESETS[name],
@@ -324,7 +341,7 @@ class Window(Gtk.ApplicationWindow):
             self.write("Bitte einen Referenzsong wählen.")
             return
         self._run_background(self._master_worker, list(self.files), settings,
-                             self.cb_auto_batch.get_active())
+                             self.cb_auto_batch.get_active(), self.cb_album.get_active())
 
     def on_about(self, _b) -> None:
         Gtk.AboutDialog(transient_for=self, modal=True, program_name="Klangschmiede",
@@ -528,7 +545,7 @@ class Window(Gtk.ApplicationWindow):
             "bass": self.cb_bass, "wav": self.cb_wav, "flac": self.cb_flac, "mp3": self.cb_mp3,
             "level": self.cb_level, "compression": self.compression, "width": self.width,
             "boost": self.cb_boost, "trim": self.cb_trim, "fade": self.fade,
-            "auto_batch": self.cb_auto_batch,
+            "auto_batch": self.cb_auto_batch, "album": self.cb_album, "wav16": self.cb_wav16,
             "strength": self.strength, "pv_pos": self.pv_pos,
         }
 
@@ -576,8 +593,18 @@ class Window(Gtk.ApplicationWindow):
     # ------------------------------------------------------------- background
     def _run_background(self, func, *args) -> None:
         self.busy = True
+        self.cancel_event.clear()
         self.start.set_sensitive(False)
-        threading.Thread(target=func, args=args, daemon=True).start()
+        self.cancel.set_sensitive(True)
+
+        def runner():
+            set_cancel_event(self.cancel_event)
+            try:
+                func(*args)
+            except Cancelled:
+                self._ui(self.write, "Abgebrochen.")
+                self._ui(self._finish, "Abgebrochen")
+        threading.Thread(target=runner, daemon=True).start()
 
     def _ui(self, func, *args) -> None:
         GLib.idle_add(lambda: (func(*args), False)[1])
@@ -585,6 +612,8 @@ class Window(Gtk.ApplicationWindow):
     def _finish(self, text: str) -> None:
         self.busy = False
         self.start.set_sensitive(True)
+        self.cancel.set_sensitive(False)
+        self.pv_build.set_sensitive(True)
         self.progress.set_text(text)
 
     def _analyze_worker(self, files) -> None:
@@ -595,9 +624,22 @@ class Window(Gtk.ApplicationWindow):
                 self._ui(self.write, f"{Path(f).name}: {e}")
         self._ui(self._finish, "Analyse fertig")
 
-    def _master_worker(self, files, settings, auto=False) -> None:
+    def _master_worker(self, files, settings, auto=False, album=False) -> None:
         total = len(files)
         errors = 0
+        targets = {}
+        if album and total > 1:
+            try:
+                targets = album_targets(files, settings, lambda m, fr: (
+                    self._ui(self.progress.set_text, m), self._ui(self.progress.set_fraction, fr * 0.1)))
+                self._ui(self.write, "Album-Modus – Ziel-Lautheit je Song:\n" + "\n".join(
+                    f"   {Path(f).name}: {t:.1f} LUFS" for f, t in targets.items()))
+            except Cancelled:
+                self._ui(self.write, "Abgebrochen.")
+                self._ui(self._finish, "Abgebrochen")
+                return
+            except EngineError as e:
+                self._ui(self.write, f"Album-Messung fehlgeschlagen, normaler Modus: {e}")
         for i, f in enumerate(files):
             name = Path(f).name
             out_dir = self.out_dir or str(Path(f).parent / "klangschmiede")
@@ -615,11 +657,17 @@ class Window(Gtk.ApplicationWindow):
                     adv = recommend(f)
                     song_settings = replace(settings, **adv.changes)
                     self._ui(self.write, f"• {name}: " + " ".join(adv.notes))
+                if f in targets:
+                    song_settings = replace(song_settings, target_lufs=targets[f])
                 outs = master_file(f, out_dir, song_settings, progress)
                 first = next(iter(outs.values()))
                 after = analyze(str(first))
                 self._ui(self.write, f"✔ {name}\n   vorher:  {before.text()}\n   nachher: {after.text()}"
                                      f"\n   → {first.parent}")
+            except Cancelled:
+                self._ui(self.write, f"■ Abgebrochen bei {name}. Fertige Songs bleiben erhalten.")
+                self._ui(self._finish, "Abgebrochen")
+                return
             except EngineError as e:
                 errors += 1
                 self._ui(self.write, f"✘ {name}: {e}")

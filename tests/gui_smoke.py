@@ -33,6 +33,20 @@ def start():
         print("Stapel-Mastering hat nichts erzeugt")
         app.quit()
         return False
+    # Abbrechen: darf nicht abstürzen und muss im Protokoll stehen
+    from klangschmiede.engine import set_cancel_event
+    win.cancel_event.set()
+    set_cancel_event(win.cancel_event)
+    win._master_worker([song], win.current_settings())
+    set_cancel_event(None)
+    win.cancel_event.clear()
+    while GLib.MainContext.default().iteration(False):
+        pass
+    buf = win.log.get_buffer()
+    if "Abgebrochen" not in buf.get_text(buf.get_start_iter(), buf.get_end_iter(), False):
+        print("Abbrechen fehlt im Protokoll")
+        app.quit()
+        return False
     win.on_build_preview(None)
     GLib.timeout_add(500, check, win, 0)
     return False

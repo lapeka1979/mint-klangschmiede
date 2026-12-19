@@ -7,12 +7,10 @@ Lautheit und Limiter übernimmt danach engine.py.
 
 from __future__ import annotations
 
-import subprocess
-
 import numpy as np
 from scipy import signal
 
-from .engine import EngineError, ffmpeg_bin
+from .engine import EngineError, _proc, ffmpeg_bin
 
 MAX_BOOST_DB = 6.0
 NUMTAPS = 4097
@@ -20,23 +18,17 @@ NUMTAPS = 4097
 
 def decode(path: str, sample_rate: int) -> np.ndarray:
     """Dekodiert beliebiges Audio zu float32-Stereo (Form: [samples, 2])."""
-    proc = subprocess.run(
-        [ffmpeg_bin(), "-hide_banner", "-nostats", "-i", path, "-vn",
-         "-ac", "2", "-ar", str(sample_rate), "-f", "f32le", "-"],
-        capture_output=True,
-    )
+    proc = _proc([ffmpeg_bin(), "-hide_banner", "-nostats", "-i", path, "-vn",
+                  "-ac", "2", "-ar", str(sample_rate), "-f", "f32le", "-"])
     if proc.returncode != 0 or not proc.stdout:
         raise EngineError(f"Datei konnte nicht gelesen werden: {path}")
     return np.frombuffer(proc.stdout, dtype=np.float32).reshape(-1, 2)
 
 
 def encode_wav(data: np.ndarray, path: str, sample_rate: int) -> None:
-    proc = subprocess.run(
-        [ffmpeg_bin(), "-hide_banner", "-nostats", "-y", "-f", "f32le",
-         "-ar", str(sample_rate), "-ac", "2", "-i", "-", "-c:a", "pcm_f32le", path],
-        input=np.ascontiguousarray(data, dtype=np.float32).tobytes(),
-        capture_output=True,
-    )
+    proc = _proc([ffmpeg_bin(), "-hide_banner", "-nostats", "-y", "-f", "f32le",
+                  "-ar", str(sample_rate), "-ac", "2", "-i", "-", "-c:a", "pcm_f32le", path],
+                 np.ascontiguousarray(data, dtype=np.float32).tobytes())
     if proc.returncode != 0:
         raise EngineError("Zwischendatei konnte nicht geschrieben werden.")
 
