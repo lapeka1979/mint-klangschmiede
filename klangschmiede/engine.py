@@ -39,6 +39,11 @@ class Settings:
     bass_boost: bool = False       # dünnen Bass um 90 Hz anheben
     presence: bool = False         # Gesang/Präsenz um 3 kHz leicht anheben
     exciter: bool = False          # „Glanz“: Obertöne über 16 kHz ergänzen (abgeschnittene MP3-Höhen)
+    # Mastering-Kette 2.0
+    dynamic_eq: bool = True        # Schärfe/Matsch/Zischlaute nur bei Bedarf absenken
+    multiband: bool = True         # Kompression in 3 Bändern statt einem
+    air: bool = True               # Seiten-Signal ab 8 kHz +2 dB („Luft“, wirkt breiter)
+    saturation: float = 0.2        # sanfte Wärme (0 = aus)
     trim_silence: bool = True      # Stille am Anfang/Ende entfernen
     fade_out: float = 0.0          # Ausblenden am Ende in Sekunden (0 = aus)
     width: float = 1.0             # Stereobreite (1.0 = unverändert)
@@ -229,7 +234,8 @@ def silence_bounds(path: str, threshold_db: float = -60.0) -> tuple[float, float
 def build_chain(s: Settings, bounds: tuple[float, float] | None = None) -> str:
     """Baut die Filterkette (ohne Lautheitsnormalisierung) als -filter_complex-Teil.
 
-    Eingang [0:a], Ausgang [pre].
+    Eingang [0:a], Ausgang [pre]. Reihenfolge: Aufräumen → Klangfarbe →
+    Kompression (Mehrband) → Stereo (Mitte/Seite) → Sättigung.
     """
     steps: list[str] = ["aformat=sample_fmts=fltp:channel_layouts=stereo"]
     if bounds:
@@ -237,40 +243,53 @@ def build_chain(s: Settings, bounds: tuple[float, float] | None = None) -> str:
                   "asetpts=PTS-STARTPTS", "afade=t=in:d=0.01"]
     if s.highpass:
         steps.append("highpass=f=30:poles=2")
-    if s.demud:
-        steps.append("equalizer=f=300:t=q:w=1.0:g=-2")
-    if s.tame_highs:
-        steps.append("deesser=i=0.35:m=0.5:f=0.5:s=o")
-        steps.append("equalizer=f=9500:t=q:w=1.2:g=-2")
+    if not s.dynamic_eq:  # sonst erledigt das dynamics.py vorher, nur bei Bedarf
+        if s.demud:
+            steps.append("equalizer=f=300:t=q:w=1.0:g=-2")
+        if s.tame_highs:
+            steps.append("deesser=i=0.35:m=0.5:f=0.5:s=o")
+            steps.append("equalizer=f=9500:t=q:w=1.2:g=-2")
     if s.bass_boost:
         steps.append("bass=g=2.5:f=90:t=q:w=0.7")
     if s.presence:
         steps.append("equalizer=f=3000:t=q:w=1.0:g=1.5")
     if s.exciter:
         steps.append("aexciter=amount=1.5:drive=6:freq=6000:ceil=20000:blend=0")
-    if s.compression > 0:
-        c = max(0.0, min(1.0, s.compression))
-        ratio = 1.5 + 2.5 * c
-        thresh = -14 - 10 * c
-        steps.append(
-            f"acompressor=threshold={thresh:.1f}dB:ratio={ratio:.2f}:attack=25:release=250:knee=6"
-        )
-    if abs(s.width - 1.0) > 0.01:
-        steps.append(f"stereotools=mlev=1:slev={max(0.0, min(2.0, s.width)):.2f}")
 
     graph = "[0:a]" + ",".join(steps)
-    if s.mono_bass:
-        # Linkwitz-Riley-ähnliche Weiche (je 2x 2-polig), Bass auf Mono summieren
-        graph += (
-            ",asplit=2[lo_in][hi_in];"
-            "[lo_in]lowpass=f=120:poles=2,lowpass=f=120:poles=2,"
-            "pan=stereo|c0=0.5*c0+0.5*c1|c1=0.5*c0+0.5*c1[lo];"
-            "[hi_in]highpass=f=120:poles=2,highpass=f=120:poles=2[hi];"
-            "[lo][hi]amix=inputs=2:normalize=0[pre]"
+    c = max(0.0, min(1.0, s.compression))
+    if c > 0 and s.multiband:
+        # Drei Bänder (Linkwitz-Riley, summiert exakt flach), je eigener Kompressor
+        bands = (
+            (f"threshold={-18 - 8 * c:.1f}dB:ratio={1.5 + 2.0 * c:.2f}:attack=30:release=200"),
+            (f"threshold={-16 - 8 * c:.1f}dB:ratio={1.3 + 1.5 * c:.2f}:attack=15:release=150"),
+            (f"threshold={-20 - 8 * c:.1f}dB:ratio={1.3 + 1.5 * c:.2f}:attack=5:release=80"),
         )
-    else:
-        graph += "[pre]"
-    return graph
+        graph += ",acrossover=split=120 2500:order=4th[mb0][mb1][mb2];"
+        graph += "".join(f"[mb{i}]acompressor={b}:knee=6[mc{i}];" for i, b in enumerate(bands))
+        graph += "[mc0][mc1][mc2]amix=inputs=3:normalize=0"
+    elif c > 0:
+        graph += (f",acompressor=threshold={-14 - 10 * c:.1f}dB:ratio={1.5 + 2.5 * c:.2f}"
+                  ":attack=25:release=250:knee=6")
+
+    if abs(s.width - 1.0) > 0.01:
+        graph += f",stereotools=mlev=1:slev={max(0.0, min(2.0, s.width)):.2f}"
+    if s.mono_bass or s.air:
+        # Mitte/Seite: L/R -> M/S, nur die Seite bearbeiten, zurück nach L/R
+        ms = ["pan=stereo|c0=0.5*c0+0.5*c1|c1=0.5*c0-0.5*c1"]
+        if s.mono_bass:
+            ms += ["highpass=f=120:poles=2:c=FR", "highpass=f=120:poles=2:c=FR"]
+        if s.air:
+            ms.append("highshelf=f=8000:g=2:c=FR")
+        ms.append("pan=stereo|c0=c0+c1|c1=c0-c1")
+        graph += "," + ",".join(ms)
+    sat = max(0.0, min(1.0, s.saturation))
+    if sat > 0.01:
+        drive, wet = 3 + 9 * sat, 0.5 * sat
+        graph += (f",asplit=2[sd][sw];[sw]volume={drive:.1f}dB,asoftclip=type=tanh:oversample=2,"
+                  f"volume={-drive:.1f}dB[sw2];[sd][sw2]amix=inputs=2:weights={1 - wet:.3f} {wet:.3f}"
+                  ":normalize=0")
+    return graph + "[pre]"
 
 
 def _loudnorm(s: Settings, measured: dict | None) -> str:
@@ -404,6 +423,17 @@ def master_file(
             set_step_progress(lambda t: say(f"{msg} {min(100, int(100 * t / total))} %",
                                             lo + (hi - lo) * min(1.0, t / total)))
 
+        if s.dynamic_eq and (s.tame_highs or s.demud):
+            say("Dynamischer EQ …", 0.25)
+            from . import dynamics, match
+            x = match.decode(work_input, s.sample_rate)
+            y, stats = dynamics.process(x, s.sample_rate, harsh=s.tame_highs, mud=s.demud)
+            del x
+            if stats and any(v > 0 for v in stats.values()):
+                say("Dynamischer EQ: " + ", ".join(f"{k} Ø −{v:.1f} dB" for k, v in stats.items()), 0.28)
+            work_input = os.path.join(tmpdir, "dyneq.wav")
+            match.encode_wav(y, work_input, s.sample_rate)
+            del y
         say("Stille wird gesucht …", 0.3)
         bounds = silence_bounds(work_input) if s.trim_silence else None
         step("Messung (Durchgang 1) …", 0.35, 0.6)

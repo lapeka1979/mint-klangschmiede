@@ -19,7 +19,12 @@ Mastering für Suno-Songs unter Linux Mint, wie Mixea bei DistroKid, nur lokal u
    - Gesang hervorheben (sanft um 3 kHz)
    - **Glanz**: Viele Suno-MP3s haben über 16 kHz nichts mehr. Ein Exciter ergänzt dort Obertöne. Die automatische Einstellung erkennt abgeschnittene Höhen selbst.
    - Stille am Anfang und Ende entfernen, optional am Ende ausblenden (Sekunden einstellbar)
-2. **Kompression** (stufenlos) und **Stereobreite**
+2. **Mastering-Kette 2.0**
+   - **Dynamischer EQ**: Schärfe (4,5–10 kHz), Matsch (180–500 Hz) und Zischlaute werden nur in den Momenten abgesenkt, in denen sie lauter sind als sonst in diesem Song. Ruhige Stellen bleiben unberührt.
+   - **Mehrband-Kompression**: Bass, Mitten und Höhen werden getrennt verdichtet (Weichen bei 120 Hz und 2,5 kHz), kein „Pumpen“ durch laute Bässe.
+   - **Mitte/Seite**: Bass-Mono und „Luft“ (+2 dB ab 8 kHz) nur auf dem Seitensignal. Gesang in der Mitte bleibt unverändert.
+   - **Wärme**: sanfte, parallele Sättigung gegen den sterilen Digitalklang.
+   - Kompression, Stereobreite und Wärme stufenlos einstellbar.
 3. **Lautheit nach EBU R128** in zwei Durchgängen und **True-Peak-Limiter**
 4. **Vorhören (A/B)**: 30-Sekunden-Ausschnitt mit den aktuellen Einstellungen. Original und Master lassen sich an derselben Stelle umschalten, auf Wunsch gleich laut, damit man den Klang vergleicht und nicht nur die Lautstärke. Leertaste spielt ab, Taste A/B wechselt. Darunter zeigt eine **Frequenzkurve** Original und Master übereinander.
 5. **Export** als WAV 24 Bit, WAV 16 Bit (mit Dither, für Vertriebe wie DistroKid), FLAC und/oder MP3 320 kbps. Titel und Interpret werden übernommen.

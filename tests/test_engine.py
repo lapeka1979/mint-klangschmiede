@@ -193,6 +193,42 @@ class EngineTest(unittest.TestCase):
         self.assertTrue(any("%" in m for m, _ in seen))            # Prozent je Schritt
         self.assertEqual(fracs[-1], 1.0)
 
+    def test_dynamischer_eq_nur_bei_bedarf(self):
+        import numpy as np
+        from scipy import signal
+        from klangschmiede import dynamics
+        sr = 44100
+        t = np.arange(sr * 8) / sr
+        rng = np.random.default_rng(1)
+        b, a = signal.butter(1, 2000, fs=sr)
+        base = signal.lfilter(b, a, rng.standard_normal(len(t))) * 0.3
+        sos = signal.butter(4, [5000, 10000], "bandpass", fs=sr, output="sos")
+        bursts = signal.sosfilt(sos, rng.standard_normal(len(t))) * 0.5 * (((t > 2) & (t < 3)) | ((t > 5) & (t < 6)))
+        x = np.stack([base + bursts] * 2, axis=1).astype(np.float32)
+        y, _ = dynamics.process(x, sr, harsh=True, mud=False)
+
+        def level(z, mask):
+            return 10 * np.log10(np.mean(signal.sosfilt(sos, z[:, 0])[mask] ** 2))
+        burst, quiet = (t > 2.2) & (t < 2.8), (t > 0.5) & (t < 1.8)
+        self.assertLess(level(y, burst) - level(x, burst), -2.0)          # scharfe Stelle gezähmt
+        self.assertAlmostEqual(level(y, quiet) - level(x, quiet), 0, delta=0.3)  # Rest unberührt
+
+    def test_kette_2(self):
+        from klangschmiede.engine import build_chain
+        base = PRESETS["Streaming (−14 LUFS)"]
+        g = build_chain(base)
+        for part in ("acrossover", "highshelf=f=8000", "asoftclip", "c=FR"):
+            self.assertIn(part, g)
+        self.assertNotIn("equalizer=f=300", g)  # Matsch macht jetzt der dynamische EQ
+        old = build_chain(replace(base, dynamic_eq=False, multiband=False, air=False, saturation=0))
+        self.assertIn("equalizer=f=300", old)
+        self.assertNotIn("acrossover", old)
+        for variant in (base, replace(base, mono_bass=False, air=False, saturation=0, compression=0)):
+            out = master_file(str(self.song), str(self.dir / "k2"), replace(variant, formats=("wav",)))
+            r = analyze(str(out["wav"]))
+            self.assertAlmostEqual(r.lufs, -14, delta=1.0)
+            self.assertLessEqual(r.true_peak, -0.7)
+
 
 if __name__ == "__main__":
     unittest.main()

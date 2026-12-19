@@ -1,0 +1,98 @@
+"""Dynamischer EQ: senkt Frequenzbereiche nur dann ab, wenn sie gerade zu laut sind.
+
+Für jedes Band wird verfolgt, wie laut es im Verhältnis zum ganzen Signal ist.
+Der Median dieses Verhältnisses über den Song ist „normal für diesen Song“.
+Nur wenn das Band deutlich darüber liegt (z. B. scharfer Refrain, zischendes
+„S“, dröhnende Bassnote), wird es dort kurz abgesenkt. Ruhige Stellen bleiben
+unangetastet – anders als bei einem festen EQ.
+
+Technik: y = x − k(t)·band(x), mit nullphasigem Bandpass (sosfiltfilt), so dass
+die Absenkung eine saubere Glocke ohne Phasenverschiebung ist.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+import numpy as np
+from scipy import signal
+
+FRAME = 512  # ~11,6 ms bei 44,1 kHz
+
+
+@dataclass
+class Band:
+    name: str
+    low: float
+    high: float
+    margin_db: float = 2.0   # so viel über „normal“, bevor eingegriffen wird
+    ratio: float = 3.0
+    max_cut_db: float = 6.0
+    attack_ms: float = 5.0
+    release_ms: float = 120.0
+
+
+HARSH = Band("Schärfe", 4500, 10000)
+MUD = Band("Matsch", 180, 500, margin_db=2.5, ratio=2.5, max_cut_db=5.0, attack_ms=15, release_ms=200)
+SIBILANCE = Band("Zischlaute", 5500, 9000, margin_db=4.0, ratio=4.0, max_cut_db=8.0,
+                 attack_ms=1.5, release_ms=60)
+
+
+def _env_db(x: np.ndarray) -> np.ndarray:
+    """RMS-Hüllkurve je Frame in dB."""
+    n = len(x) // FRAME
+    if n == 0:
+        return np.array([-120.0])
+    frames = x[: n * FRAME].reshape(n, FRAME)
+    return 10 * np.log10(np.mean(frames ** 2, axis=1) + 1e-12)
+
+
+def _smooth(gain_db: np.ndarray, sr: int, attack_ms: float, release_ms: float) -> np.ndarray:
+    """Attack/Release auf die Absenkung (größer = mehr Absenkung)."""
+    fps = sr / FRAME
+    a = np.exp(-1.0 / max(1e-3, attack_ms / 1000 * fps))
+    r = np.exp(-1.0 / max(1e-3, release_ms / 1000 * fps))
+    out = np.empty_like(gain_db)
+    state = 0.0
+    for i, g in enumerate(gain_db):
+        coef = a if g > state else r
+        state = coef * state + (1 - coef) * g
+        out[i] = state
+    return out
+
+
+def band_reduction(x: np.ndarray, sr: int, band: Band, amount: float = 1.0) -> np.ndarray:
+    """Absenkung in dB je Frame (>= 0)."""
+    mono = x.mean(axis=1)
+    sos = signal.butter(2, [band.low, min(band.high, sr / 2 * 0.95)], "bandpass", fs=sr, output="sos")
+    rel = _env_db(signal.sosfilt(sos, mono)) - _env_db(mono)
+    active = _env_db(mono) > -60  # Stille nicht bewerten
+    normal = np.median(rel[active]) if active.any() else 0.0
+    excess = rel - normal - band.margin_db
+    red = np.clip(excess * (1 - 1 / band.ratio), 0, band.max_cut_db) * amount
+    red[~active] = 0
+    return _smooth(red, sr, band.attack_ms, band.release_ms)
+
+
+def apply_band(x: np.ndarray, sr: int, band: Band, amount: float = 1.0) -> tuple[np.ndarray, float]:
+    """Wendet ein dynamisches Band an. Gibt (Signal, mittlere Absenkung in dB) zurück."""
+    red_db = band_reduction(x, sr, band, amount)
+    if not red_db.any():
+        return x, 0.0
+    k_frames = 1 - 10 ** (-red_db / 20)  # Anteil des Bandes, der abgezogen wird
+    t_frames = (np.arange(len(k_frames)) + 0.5) * FRAME
+    k = np.interp(np.arange(len(x)), t_frames, k_frames).astype(np.float32)
+    sos = signal.butter(2, [band.low, min(band.high, sr / 2 * 0.95)], "bandpass", fs=sr, output="sos")
+    banded = signal.sosfiltfilt(sos, x, axis=0).astype(np.float32)
+    y = x - banded * k[:, None]
+    return y, float(red_db.mean())
+
+
+def process(x: np.ndarray, sr: int, harsh: bool, mud: bool, sibilance: bool = True,
+            amount: float = 1.0) -> tuple[np.ndarray, dict]:
+    stats = {}
+    for flag, band in ((mud, MUD), (harsh, HARSH), (sibilance and harsh, SIBILANCE)):
+        if flag:
+            x, avg = apply_band(x, sr, band, amount)
+            stats[band.name] = avg
+    return x, stats

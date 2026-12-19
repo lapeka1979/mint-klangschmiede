@@ -118,8 +118,17 @@ class Window(Gtk.ApplicationWindow):
         self.cb_trim = Gtk.CheckButton(label="Stille am Anfang/Ende entfernen", active=True)
         self.cb_presence = Gtk.CheckButton(label="Gesang hervorheben (3 kHz)")
         self.cb_exciter = Gtk.CheckButton(label="Glanz: fehlende Höhen über 16 kHz ergänzen")
+        self.cb_dyneq = Gtk.CheckButton(label="Nur bei Bedarf eingreifen (dyn. EQ)", active=True)
+        self.cb_dyneq.set_tooltip_text("Schärfe, Matsch und Zischlaute werden nur in den Momenten "
+                                       "abgesenkt, in denen sie zu laut sind")
+        self.cb_multiband = Gtk.CheckButton(label="Mehrband-Kompression", active=True)
+        self.cb_multiband.set_tooltip_text("Bass, Mitten und Höhen getrennt verdichten – kein „Pumpen“")
+        self.cb_air = Gtk.CheckButton(label="Luft auf den Seiten (ab 8 kHz)", active=True)
+        self.cb_air.set_tooltip_text("Nur das Stereo-Seitensignal wird heller: wirkt breiter, "
+                                     "Gesang in der Mitte bleibt unverändert")
         for cb in (self.cb_highpass, self.cb_highs, self.cb_mud, self.cb_bass,
-                   self.cb_boost, self.cb_trim, self.cb_presence, self.cb_exciter):
+                   self.cb_boost, self.cb_trim, self.cb_presence, self.cb_exciter,
+                   self.cb_dyneq, self.cb_multiband, self.cb_air):
             fixes.append(cb)
         root.append(fixes)
 
@@ -135,14 +144,19 @@ class Window(Gtk.ApplicationWindow):
         grid2.attach(self.compression, 1, 0, 1, 1)
         grid2.attach(Gtk.Label(label="Stereobreite:", xalign=0), 0, 1, 1, 1)
         grid2.attach(self.width, 1, 1, 1, 1)
+        self.saturation = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, 100, 5)
+        self.saturation.set_value(20)
+        self.saturation.set_tooltip_text("Sanfte Sättigung: macht den digitalen Klang runder und wärmer")
+        grid2.attach(Gtk.Label(label="Wärme:", xalign=0), 0, 2, 1, 1)
+        grid2.attach(self.saturation, 1, 2, 1, 1)
         self.fade = Gtk.SpinButton.new_with_range(0, 15, 0.5)
         self.fade.set_value(0)
         self.fade.set_tooltip_text("0 = aus. Praktisch, wenn ein Suno-Song abrupt endet.")
         fade_box = Gtk.Box(spacing=6)
         fade_box.append(self.fade)
         fade_box.append(Gtk.Label(label="Sekunden (0 = aus)"))
-        grid2.attach(Gtk.Label(label="Ausblenden am Ende:", xalign=0), 0, 2, 1, 1)
-        grid2.attach(fade_box, 1, 2, 1, 1)
+        grid2.attach(Gtk.Label(label="Ausblenden am Ende:", xalign=0), 0, 3, 1, 1)
+        grid2.attach(fade_box, 1, 3, 1, 1)
 
         # --- Vorhören ------------------------------------------------------
         root.append(self._heading("Vorhören (A = Original, B = Master)"))
@@ -260,6 +274,7 @@ class Window(Gtk.ApplicationWindow):
         root.append(log_scroll)
 
         for scale, fmt in ((self.compression, "{:.0f} %"), (self.width, "{:.0f} %"),
+                           (self.saturation, "{:.0f} %"),
                            (self.strength, "{:.0f} %"), (self.pv_pos, "{:.0f} %")):
             scale.set_draw_value(True)
             scale.set_value_pos(Gtk.PositionType.RIGHT)
@@ -331,6 +346,10 @@ class Window(Gtk.ApplicationWindow):
             bass_boost=self.cb_boost.get_active(),
             presence=self.cb_presence.get_active(),
             exciter=self.cb_exciter.get_active(),
+            dynamic_eq=self.cb_dyneq.get_active(),
+            multiband=self.cb_multiband.get_active(),
+            air=self.cb_air.get_active(),
+            saturation=self.saturation.get_value() / 100,
             trim_silence=self.cb_trim.get_active(),
             fade_out=self.fade.get_value(),
             compression=self.compression.get_value() / 100,
@@ -692,6 +711,8 @@ class Window(Gtk.ApplicationWindow):
             "boost": self.cb_boost, "trim": self.cb_trim, "fade": self.fade,
             "auto_batch": self.cb_auto_batch, "album": self.cb_album, "wav16": self.cb_wav16,
             "presence": self.cb_presence, "exciter": self.cb_exciter,
+            "dyneq": self.cb_dyneq, "multiband": self.cb_multiband, "air": self.cb_air,
+            "saturation": self.saturation,
             "strength": self.strength, "pv_pos": self.pv_pos,
         }
 
