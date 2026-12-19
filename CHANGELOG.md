@@ -1,5 +1,11 @@
 # Änderungsprotokoll
 
+## 2.9.0 – Differenzierte Klangdiagnose
+
+- Zusätzliche 50-ms-Analyse für wiederkehrende kurze breitbandige Höhenimpulse und schmalbandige Höhenbetonungen; keine Zuordnung zu Stimmen oder KI-Artefakten.
+- Gemessene Pegelgleichförmigkeit und dauerhaft geringer Präsenz-/Höhenanteil als reine Hörhinweise; keine automatische Anhebung oder Kompression.
+- Alle markierten Hörstellen im Diagnosefenster auswählbar; bestehende adaptive Korrekturregeln unverändert.
+
 ## 2.8.0 – Persönlicher Abschnitts-Hörvergleich
 
 - Bestätigte Korrekturfenster einzeln, bei Überschneidung gemeinsam, gegen gleich laute 0-%-Formatreferenz blind hören.

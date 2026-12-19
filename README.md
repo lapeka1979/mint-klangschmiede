@@ -395,3 +395,34 @@ Export erhalten. Andernfalls wird der reduzierte Plan neu gerendert und auf
 Globalklang und alle ursprünglichen Fenster überprüft. Bei fehlender Bestätigung
 bleibt der alte Vergleich erhalten. Anschließend kann B wie gewohnt gespeichert
 werden; Originaldatei und bisherige Exporte werden nicht überschrieben.
+
+### Differenzierte Klangdiagnose (2.9)
+
+Die bestehende 1-s-Analyse bleibt unverändert für die Wahl möglicher EQ-Korrekturen.
+Zusätzlich werden pro 50-ms-Block die Kanalenergien summiert und der Anteil der
+5–10-kHz-Höhen, spektrale Flatness und der Energieanteil der stärksten drei
+Nachbarbins gemessen. Die Kurzzeitanalyse benötigt mindestens drei Sekunden
+aktives Signal und eine Abtastrate, die das gesamte Band unterstützt.
+
+- **Kurzer breitbandiger Höhenimpuls:** mindestens +8 dB gegenüber dem
+  songinternen Median, Bandanteil mindestens −20 dB, Flatness ≥0,10 und
+  Spitzenanteil ≤0,20; 100–650 ms, mindestens zwei getrennte Ereignisse.
+  Kann ein Zischlaut, Becken oder ein anderer Geräuschanteil sein.
+- **Schmalbandige Höhenbetonung:** gleiche Energiegrenzen, Spitzenanteil ≥0,55
+  und Flatness ≤0,12, mindestens 150 ms. Kann eine Note, ein Synthesizer oder
+  eine Resonanz sein, nicht zwingend metallische Verzerrung.
+- **Gleichförmiger Pegel:** RMS-P90−P10 der aktiven Sekunden und Peak/RMS;
+  geringe Werte sind ein Hinweis auf wenig gemessene Dynamik, kein
+  Nachweis von Überkompression.
+- **Dunkler Klang:** in mindestens zehn aktiven Sekunden wird der gemeinsame
+  Energieanteil von 2–4 und 5–10 kHz erfasst. Liegt er in ≥80 % der aktiven
+  Sekunden unter −25 dB, erscheint ein Hinweis, keine automatische Anhebung.
+
+Die Schwellen sind konservative, testbare Heuristiken, keine kalibrierten
+Psychoakustik- oder KI-Artefakt-Klassifikatoren. Arrangement und Instrumente
+können identische Werte erzeugen. Hinweise bleiben separat von den
+Korrekturfenstern. Standardmäßig erscheinen je Form höchstens zehn über den Song
+verteilte Beispiele (mindestens fünf Sekunden Abstand), geordnet nach Zeit.
+Die Gesamtzahl ist keine Fehleranzahl. Im Diagnosefenster können alle kurzen
+Messereignisse eingeblendet und für die nächste reguläre Vorschau bzw. den
+Variantenvergleich ausgewählt werden.

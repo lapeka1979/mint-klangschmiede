@@ -3,7 +3,7 @@ import unittest
 from unittest.mock import patch
 import numpy as np
 
-from klangschmiede.diagnostics import inspect_samples
+from klangschmiede.diagnostics import inspect_samples, Diagnosis, ListeningHint
 from klangschmiede.dynamics import HARSH, apply_band, process
 from klangschmiede.engine import Analysis, Cancelled, EngineError
 from klangschmiede.adaptive import measure_local_effects, choose_preview_fraction, BASELINE
@@ -53,6 +53,72 @@ class DiagnosticsTest(unittest.TestCase):
                          inspect_samples(x*0.1, self.rate).correction_regions())
         low = x[::3]
         self.assertNotIn("tame_highs", inspect_samples(low, self.rate//3).correction_regions())
+
+    def short_signal(self, bursts, tonal=False, opposite=False):
+        from scipy import signal
+        t = np.arange(self.rate*10)/self.rate
+        base = .12*np.sin(2*np.pi*440*t)
+        if tonal:
+            extra = .18*np.sin(2*np.pi*7000*t)
+        else:
+            rng = np.random.default_rng(2029)
+            extra = signal.sosfiltfilt(signal.butter(4,[5500,9000],fs=self.rate,btype="bandpass",output="sos"),rng.normal(size=len(t)))
+            extra = .10*extra/np.std(extra)
+        gate = np.zeros(len(t),dtype=bool)
+        for a,b in bursts:
+            gate |= (t>=a)&(t<b)
+        extra *= gate
+        return np.stack((base+extra,base-extra if opposite else base+extra),axis=1).astype(np.float32)
+
+    def test_short_broadband_and_tonal_are_separated_and_only_hints(self):
+        bursts = [(2.,2.25),(6.,6.25)]
+        for opposite in (False,True):
+            broad = self.short_signal(bursts,opposite=opposite)
+            report = inspect_samples(broad,self.rate)
+            self.assertEqual([h.kind for h in report.hints],["broad_high","broad_high"])
+            self.assertAlmostEqual(report.hints[0].start,2.,places=2)
+            self.assertAlmostEqual(report.hints[1].end,6.25,places=2)
+            self.assertFalse(report.correction_regions())
+            quieter = inspect_samples(broad*.1,self.rate)
+            self.assertEqual([(h.kind,h.start,h.end) for h in report.hints],[(h.kind,h.start,h.end) for h in quieter.hints])
+        tonal = inspect_samples(self.short_signal(bursts,tonal=True),self.rate)
+        self.assertEqual([h.kind for h in tonal.hints],["tonal_high","tonal_high"])
+        self.assertFalse(tonal.correction_regions())
+
+    def test_short_transients_and_unsupported_rates_do_not_flag(self):
+        for spans in ([(2.,2.25)],[(2.,2.05),(6.,6.05)],[(2.,3.5),(6.,7.5)]):
+            report = inspect_samples(self.short_signal(spans),self.rate)
+            self.assertFalse(any(h.kind=="broad_high" for h in report.hints))
+        low = inspect_samples(self.short_signal([(2.,2.25),(6.,6.25)])[::3],self.rate//3)
+        self.assertFalse(low.short_supported)
+        self.assertFalse(low.hints)
+        silent = inspect_samples(np.zeros((self.rate*10,1)),self.rate)
+        self.assertFalse(silent.short_supported)
+        self.assertFalse(silent.hints)
+
+    def test_dark_and_uniform_are_context_not_automatic_corrections(self):
+        t = np.arange(self.rate*10)/self.rate
+        report = inspect_samples((.12*np.sin(2*np.pi*440*t))[:,None],self.rate,Analysis(-18,-10,1))
+        self.assertEqual(report.dark_share,1.)
+        self.assertLess(report.rms_spread_db,.01)
+        self.assertIn("Keine automatische Anhebung",report.text())
+        self.assertIn("Nicht zusätzlich komprimieren",report.text())
+        self.assertFalse(report.correction_regions())
+        bright = inspect_samples((.12*np.sin(2*np.pi*7000*t))[:,None],self.rate)
+        self.assertEqual(bright.dark_share,0.)
+        self.assertFalse(bright.hints)
+        self.assertFalse(bright.correction_regions())
+
+    def test_short_hint_display_is_bounded_but_data_retained(self):
+        hints = [ListeningHint("broad_high",float(i),i+.25,20.-i*.01,.5) for i in range(100)]
+        report = Diagnosis(100.,[],100,12.,hints=hints,short_supported=True)
+        chosen = report.highlight_hints()
+        self.assertEqual(len(chosen),10)
+        self.assertTrue(all(b.start-a.start>=5 for a,b in zip(chosen,chosen[1:])))
+        self.assertIn("100 breitbandige",report.text())
+        self.assertIn("10 zeitlich verteilte Beispiele",report.text())
+        self.assertEqual(report.text(all_hints=True).count("Kurzer breitbandiger Höhenimpuls"),100)
+        self.assertEqual(len(report.hints),100)
 
     def test_mask_is_sample_exact_outside_regions(self):
         x = self.signal()

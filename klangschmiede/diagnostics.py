@@ -1,7 +1,7 @@
 """Zeitlich lokalisierte, relative Klanghinweise – keine KI-Artefakt-Klassifikation."""
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import numpy as np
 from scipy import signal
@@ -21,6 +21,84 @@ LABELS = {"bass": "Bassbetonung", "demud": "Tiefmittenbetonung",
           "tame_highs": "Höhenbetonung"}
 MIN_DELTA = 6.0
 MIN_WINDOWS = 2
+SHORT_SECONDS = 0.05
+SHORT_DELTA = 8.0
+SHORT_MIN_HIGH = -20.0
+SHORT_LABELS = {
+    "broad_high": "Kurzer breitbandiger Höhenimpuls (möglicher Zischlaut/Becken)",
+    "tonal_high": "Schmalbandige Höhenbetonung (möglicher Ton/Resonanz)",
+}
+
+
+@dataclass(frozen=True)
+class ListeningHint:
+    kind: str
+    start: float
+    end: float
+    excess_db: float
+    shape: float  # broadband: median spectral flatness; tonal: median peak share
+
+    @property
+    def label(self) -> str:
+        return SHORT_LABELS[self.kind]
+
+
+def _short_features(block: np.ndarray, rate: int, start: int):
+    """50-ms independent-channel spectra; no vocal/source attribution."""
+    size = round(rate * SHORT_SECONDS)
+    if rate / 2 * .95 < 10000 or size < 32 or len(block) < size:
+        return []
+    n = len(block) // size
+    frames = block[:n*size].reshape(n,size,-1)
+    rms = np.mean(frames**2,axis=(1,2))
+    fft_size = 1 << (size-1).bit_length()
+    fft = np.fft.rfft(frames*np.hanning(size)[None,:,None],n=fft_size,axis=1)
+    power = np.mean(np.abs(fft)**2,axis=2)
+    f = np.fft.rfftfreq(fft_size,1/rate)
+    highs = power[:,(f>=5000)&(f<10000)]
+    band = highs.sum(axis=1)
+    relative = 10*np.log10(np.maximum(band/np.maximum(power.sum(axis=1),1e-30),1e-20))
+    floor = np.maximum(highs.max(axis=1,keepdims=True)*1e-12,1e-30)
+    flatness = np.exp(np.mean(np.log(np.maximum(highs,floor)),axis=1))/np.maximum(highs.mean(axis=1),1e-30)
+    # Three neighbouring bins capture a narrow Hann-windowed line without
+    # confusing a wide noise band with a single tonal peak.
+    peak = np.max(highs[:,:-2]+highs[:,1:-1]+highs[:,2:],axis=1)/np.maximum(band,1e-30)
+    times = (start+np.arange(n)*size)/rate
+    return list(zip(times,times+size/rate,rms,relative,flatness,peak))
+
+
+def _short_hints(rows):
+    if not rows:
+        return []
+    arr = np.asarray(rows)
+    starts,ends,energy,relative,flatness,peak = arr.T
+    active = energy >= max(10**(-65/10),float(energy.max())*10**(-35/10))
+    if active.sum() < 60:  # three seconds of active reference material
+        return []
+    excess = relative - np.median(relative[active])
+    loud_high = active & (excess >= SHORT_DELTA) & (relative >= SHORT_MIN_HIGH)
+    groups = []
+    for kind, marked, shape, minimum, maximum in (
+        ("broad_high",loud_high & (flatness >= .10) & (peak <= .20),flatness,.10,.65),
+        ("tonal_high",loud_high & (peak >= .55) & (flatness <= .12),peak,.15,float('inf')),
+    ):
+        runs = []
+        first = None
+        for i,hit in enumerate(np.r_[marked,False]):
+            contiguous = i==0 or i==len(marked) or starts[i]-ends[i-1] < .001
+            if first is not None and (not hit or not contiguous):
+                seconds = ends[i-1]-starts[first]
+                if minimum-1e-6 <= seconds <= maximum+1e-6:
+                    runs.append(ListeningHint(kind,float(starts[first]),float(ends[i-1]),
+                                              float(np.max(excess[first:i])),float(np.median(shape[first:i]))))
+                first = None
+            if hit and first is None:
+                first = i
+        # A single broadband burst could simply be a drum hit. Temporal
+        # recurrence is required, and even recurrence is only a hearing hint.
+        if kind == "tonal_high" or (len(runs)>=2 and runs[-1].start-runs[0].end >= .20):
+            groups.extend(runs)
+    return sorted(groups,key=lambda h:(h.start,h.kind))
 
 
 @dataclass(frozen=True)
@@ -38,13 +116,31 @@ class Diagnosis:
     active_windows: int
     crest_db: float | None
     level: Analysis | None = None
+    hints: list[ListeningHint] = field(default_factory=list)
+    rms_spread_db: float | None = None
+    dark_share: float | None = None
+    short_supported: bool = False
 
     def correction_regions(self) -> dict[str, tuple[tuple[float, float], ...]]:
         return {key: tuple((r.start, r.end) for r in self.regions if r.band == key)
                 for key in ("demud", "tame_highs")
                 if any(r.band == key for r in self.regions)}
 
-    def text(self) -> str:
+    def highlight_hints(self, limit_per_kind: int = 10) -> list[ListeningHint]:
+        """Strong examples spaced across the track; not a severity ranking."""
+        chosen = []
+        for kind in SHORT_LABELS:
+            selected = []
+            ordered = sorted((h for h in self.hints if h.kind==kind),key=lambda h:(-h.excess_db,h.start))
+            for hint in ordered:
+                if len(selected) >= limit_per_kind:
+                    break
+                if all(abs(hint.start-other.start)>=5 for other in selected):
+                    selected.append(hint)
+            chosen.extend(selected)
+        return sorted(chosen,key=lambda h:(h.start,h.kind))
+
+    def text(self, all_hints: bool = False) -> str:
         lines = [f"Zeitliche Klangdiagnose · {self.seconds:.1f} s · {self.active_windows} aktive Messfenster",
                  "1-s-Fenster, mindestens zwei aufeinanderfolgende Fenster mit ≥6 dB zusätzlichem Bandanteil "
                  "gegenüber dem songinternen Median (Präsenz auch Rückgang)."]
@@ -54,22 +150,46 @@ class Diagnosis:
             lines.append(f"Peak/RMS (aktive Fenster): {self.crest_db:.1f} dB")
             if self.level and self.crest_db < 8 and self.level.lra < 4:
                 lines.append("Geringe gemessene Dynamik: keine weitere automatische Kompression empfohlen.")
+        if self.rms_spread_db is not None:
+            lines.append(f"Aktiver 1-s-Pegelbereich (P90−P10): {self.rms_spread_db:.1f} dB")
+            if self.rms_spread_db < 4 and self.crest_db is not None and self.crest_db < 8:
+                lines.append("Gleichförmiger Pegel und geringe Spitzenreserve; kann Arrangement oder starke Verdichtung sein. Nicht zusätzlich komprimieren.")
+        if self.dark_share is not None:
+            lines.append(f"Präsenz und Höhen zusammen unter −25 dB in {self.dark_share:.0%} der aktiven Sekunden.")
+            if self.dark_share >= .8:
+                lines.append("Durchgehend geringer Präsenz-/Höhenanteil: möglicherweise dunkler Klang, aber auch bewusst dunkle Instrumentierung. Keine automatische Anhebung.")
         if not self.regions:
             lines.append("Keine länger anhaltenden relativen Bandausreißer nach diesen Schwellen erkannt.")
         for r in sorted(self.regions, key=lambda r: (r.start, r.band)):
             action = "lokaler EQ-Hörkandidat" if r.band in ("demud", "tame_highs") else "nur Hörhinweis"
             lines.append(f"{r.start:.1f}–{r.end:.1f} s: {LABELS[r.band]} "
                          f"(bis {r.excess_db:+.1f} dB vs. Median; {action})")
+        if self.short_supported:
+            lines.append("Kurzzeitanalyse (50 ms): relative Höhenenergie, breitbandige bzw. schmalbandige Spektralform. Nur Hörhinweise; keine zusätzliche automatische Korrektur.")
+            visible = self.hints if all_hints else self.highlight_hints()
+            if self.hints:
+                broad = sum(h.kind=="broad_high" for h in self.hints)
+                tonal = sum(h.kind=="tonal_high" for h in self.hints)
+                lines.append(f"{broad} breitbandige und {tonal} schmalbandige Ereignisse; keine Anzahl nachgewiesener Klangfehler.")
+                if len(visible)<len(self.hints):
+                    lines.append(f"{len(visible)} zeitlich verteilte Beispiele mit großem relativem Bandanstieg (von {len(self.hints)}).")
+            for hint in visible:
+                metric = "Flatness" if hint.kind == "broad_high" else "Spitzenanteil"
+                lines.append(f"{hint.start:.2f}–{hint.end:.2f} s: {hint.label} (bis {hint.excess_db:+.1f} dB vs. Median; {metric} {hint.shape:.2f})")
+            if not self.hints:
+                lines.append("Keine kurzen Höhenmuster nach diesen Schwellen erkannt.")
+        else:
+            lines.append("Kurzzeitanalyse der 5–10-kHz-Höhen nicht verfügbar (zu niedrige Abtastrate oder zu wenig Signal).")
         lines.append("Keine gesicherte Diagnose von KI-Flirren, Stimmen, Verzerrung oder Überkompression. "
-                     "Instrumente und Arrangement können dieselben Messwerte erzeugen; konstante Auffälligkeiten "
-                     "werden durch den relativen Zeitvergleich nicht erkannt.")
+                     "Instrumente und Arrangement können dieselben Messwerte erzeugen; relative Ausreißer erkennen "
+                     "keine konstanten Probleme. Absolute Hinweise sind keine Qualitätsbewertung.")
         return "\n".join(lines)
 
 
 def inspect_samples(x: np.ndarray, rate: int, level: Analysis | None = None) -> Diagnosis:
     if x.ndim != 2 or not len(x) or rate < 1:
         raise EngineError("Keine gültigen Audiodaten für die Klangdiagnose.")
-    total, peaks, powers, ends = [], [], [], []
+    total, peaks, powers, ends, short_rows = [], [], [], [], []
     nfft = min(4096, rate)
     if nfft < 32:
         raise EngineError("Abtastrate für die Klangdiagnose zu niedrig.")
@@ -90,6 +210,7 @@ def inspect_samples(x: np.ndarray, rate: int, level: Analysis | None = None) -> 
         _, psd = signal.welch(block, fs=rate, nperseg=min(nfft,len(block)), nfft=nfft, axis=0)
         power = psd.mean(axis=1)
         powers.append([float(power[m].sum() / max(power.sum(), 1e-30)) for m in masks.values()])
+        short_rows.extend(_short_features(block, rate, start))
     seconds = len(x)/rate
     if not total:
         return Diagnosis(seconds, [], 0, None, level)
@@ -120,7 +241,15 @@ def inspect_samples(x: np.ndarray, rate: int, level: Analysis | None = None) -> 
                             extreme = min(delta[start:j]) if label == "presence_low" else max(delta[start:j])
                             regions.append(Region(label, float(start), ends[j-1], float(extreme)))
                         start = None
-    return Diagnosis(seconds, regions, n, crest, level)
+    spreads = 10*np.log10(energies[active])
+    spread = float(np.percentile(spreads,90)-np.percentile(spreads,10)) if n >= 5 else None
+    dark = None
+    if n >= 10 and "presence" in masks and "tame_highs" in masks:
+        indices = [list(masks).index(k) for k in ("presence","tame_highs")]
+        dark = float(np.mean(np.asarray(powers)[active][:,indices].sum(axis=1) < 10**(-25/10)))
+    short_energies = np.asarray([row[2] for row in short_rows])
+    short_supported = bool(len(short_energies) and np.count_nonzero(short_energies >= max(10**(-65/10),float(short_energies.max())*10**(-35/10))) >= 60)
+    return Diagnosis(seconds, regions, n, crest, level, _short_hints(short_rows),spread,dark,short_supported)
 
 
 def inspect(path: str) -> Diagnosis:

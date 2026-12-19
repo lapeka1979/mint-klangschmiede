@@ -932,16 +932,42 @@ class Window(Gtk.ApplicationWindow):
         scroll = Gtk.ScrolledWindow(vexpand=True)
         scroll.set_child(detail)
         box.append(scroll)
-        candidates = [r for r in result.regions if r.band in ("demud", "tame_highs")]
-        if candidates:
-            region = max(candidates, key=lambda r: r.excess_db)
-            jump = Gtk.Button(label=f"Hör-Ausschnitt um {region.start:.1f} s setzen")
+        from .diagnostics import LABELS
+        events = []
+        def fill_events(all_hints=False):
+            events[:] = [(r.start,r.end,LABELS[r.band]) for r in result.regions]
+            events.extend((h.start,h.end,h.label) for h in (result.hints if all_hints else result.highlight_hints()))
+            events.sort(key=lambda e:(e[0],e[1],e[2]))
+        fill_events()
+        if events:
+            box.append(Gtk.Label(label="Hörstelle für die nächste 30-s-Vorschau auswählen:",xalign=0,wrap=True))
+            def event_labels():
+                return [f"{a:.2f}–{b:.2f} s · {label}" for a,b,label in events]
+            choices = Gtk.DropDown.new_from_strings(event_labels())
+            choices.set_hexpand(True)
+            box.append(choices)
+            if len(result.hints)>len(result.highlight_hints()):
+                all_events = Gtk.CheckButton(label="Alle kurzen Messereignisse anzeigen")
+                def toggle(cb):
+                    full = cb.get_active()
+                    fill_events(full)
+                    detail.get_buffer().set_text(result.text(all_hints=full))
+                    choices.set_model(Gtk.StringList.new(event_labels()))
+                    choices.set_selected(0)
+                all_events.connect("toggled",toggle)
+                box.append(all_events)
+            jump = Gtk.Button(label="Vorschauposition übernehmen")
             def select(*_):
                 if self._selected_file() != src:
                     self.write("Bitte zuerst die analysierte Datei auswählen.")
-                else:
-                    start = max(0, min(result.seconds-30, (region.start+region.end)/2-15))
-                    self.pv_pos.set_value(100 * start / result.seconds)
+                    return
+                index = choices.get_selected()
+                if index >= len(events) or result.seconds <= 0:
+                    return
+                a,b,_ = events[index]
+                start = max(0, min(result.seconds-30, (a+b)/2-15))
+                self.pv_pos.set_value(100 * start / result.seconds)
+                self.write("Vorschauposition gesetzt. Für diese Hörstelle reguläre Vorschau oder Variantenvergleich neu erstellen.")
                 dialog.close()
             jump.connect("clicked", select)
             box.append(jump)
