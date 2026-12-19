@@ -67,3 +67,25 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: dist/*.deb
+
+  profi-modus:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Abhängigkeiten
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ffmpeg python3-venv python3-numpy python3-scipy
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/stems-venv
+            ~/.cache/torch
+            ~/.cache/huggingface
+          key: demucs-${{ hashFiles('klangschmiede/stems.py') }}-v1
+      - name: Installation über den Profi-Modus + Mastering mit Stem-Trennung
+        env:
+          KLANGSCHMIEDE_STEMS_VENV: /home/runner/stems-venv
+        run: /usr/bin/python3 -m unittest tests.test_stems_demucs -v
+

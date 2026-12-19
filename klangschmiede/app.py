@@ -158,6 +158,38 @@ class Window(Gtk.ApplicationWindow):
         grid2.attach(Gtk.Label(label="Ausblenden am Ende:", xalign=0), 0, 3, 1, 1)
         grid2.attach(fade_box, 1, 3, 1, 1)
 
+        # --- Profi-Modus ---------------------------------------------------
+        root.append(self._heading("Profi-Modus – Spuren einzeln bearbeiten"))
+        pro = Gtk.Box(spacing=8)
+        self.cb_stems = Gtk.CheckButton(label="Stem-Trennung (Gesang, Drums, Bass, Rest)", sensitive=False)
+        self.cb_stems.set_tooltip_text("Der Song wird per KI (Demucs) in vier Spuren zerlegt, jede wird "
+                                       "einzeln bearbeitet und neu gemischt. Dauert ca. 1–2 Minuten pro Song.")
+        pro.append(self.cb_stems)
+        self.stems_install = Gtk.Button(label="Installieren … (ca. 1,2 GB)", visible=False)
+        self.stems_install.connect("clicked", self.on_install_stems)
+        pro.append(self.stems_install)
+        self.stems_state = Gtk.Label(label="wird geprüft …", xalign=0)
+        self.stems_state.add_css_class("dim-label")
+        pro.append(self.stems_state)
+        root.append(pro)
+        grid3 = Gtk.Grid(column_spacing=12, row_spacing=4)
+        self.vocal_gain = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, -3, 3, 0.5)
+        self.vocal_gain.set_value(0)
+        self.vocal_gain.add_mark(0, Gtk.PositionType.BOTTOM, None)
+        self.vocal_gain.set_hexpand(True)
+        self.punch = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, 100, 5)
+        self.punch.set_value(50)
+        grid3.attach(Gtk.Label(label="Gesang:", xalign=0), 0, 0, 1, 1)
+        grid3.attach(self.vocal_gain, 1, 0, 1, 1)
+        grid3.attach(Gtk.Label(label="Drum-Punch:", xalign=0), 0, 1, 1, 1)
+        grid3.attach(self.punch, 1, 1, 1, 1)
+        self.stems_controls = grid3
+        grid3.set_sensitive(False)
+        root.append(grid3)
+        self.stems_ready = False
+        self.cb_stems.connect("toggled", lambda cb: grid3.set_sensitive(cb.get_active() and self.stems_ready))
+        threading.Thread(target=self._check_stems, daemon=True).start()
+
         # --- Vorhören ------------------------------------------------------
         root.append(self._heading("Vorhören (A = Original, B = Master)"))
         pv = Gtk.Box(spacing=6)
@@ -273,7 +305,12 @@ class Window(Gtk.ApplicationWindow):
         log_scroll.set_child(self.log)
         root.append(log_scroll)
 
+        self.vocal_gain.set_draw_value(True)
+        self.vocal_gain.set_value_pos(Gtk.PositionType.RIGHT)
+        self.vocal_gain.set_digits(1)
+        self.vocal_gain.set_format_value_func(lambda _s, v: f"{v:+.1f} dB")
         for scale, fmt in ((self.compression, "{:.0f} %"), (self.width, "{:.0f} %"),
+                           (self.punch, "{:.0f} %"),
                            (self.saturation, "{:.0f} %"),
                            (self.strength, "{:.0f} %"), (self.pv_pos, "{:.0f} %")):
             scale.set_draw_value(True)
@@ -350,6 +387,9 @@ class Window(Gtk.ApplicationWindow):
             multiband=self.cb_multiband.get_active(),
             air=self.cb_air.get_active(),
             saturation=self.saturation.get_value() / 100,
+            stems=self.cb_stems.get_active() and self.stems_ready,
+            vocal_gain=self.vocal_gain.get_value(),
+            punch=self.punch.get_value() / 100,
             trim_silence=self.cb_trim.get_active(),
             fade_out=self.fade.get_value(),
             compression=self.compression.get_value() / 100,
@@ -653,6 +693,44 @@ class Window(Gtk.ApplicationWindow):
             cr.move_to(w - 160 + i * 80, 18)
             cr.show_text(text)
 
+    # ------------------------------------------------------------ profi-modus
+    def _check_stems(self) -> None:
+        from . import stems
+        ready = stems.is_installed()
+        self._ui(self._stems_state, ready)
+
+    def _stems_state(self, ready: bool) -> None:
+        self.stems_ready = ready
+        self.cb_stems.set_sensitive(ready)
+        self.stems_install.set_visible(not ready)
+        self.stems_controls.set_sensitive(ready and self.cb_stems.get_active())
+        self.stems_state.set_text("bereit" if ready else "nicht installiert (braucht Internet)")
+
+    def on_install_stems(self, _b) -> None:
+        if self.busy:
+            return
+        self.stems_install.set_sensitive(False)
+        self.write("Profi-Modus wird installiert: Demucs und PyTorch (ca. 1,2 GB) in eine eigene "
+                   "Umgebung unter ~/.local/share/mint-klangschmiede/. Das System bleibt unberührt.")
+        self._run_background(self._install_worker)
+
+    def _install_worker(self) -> None:
+        from . import stems
+        try:
+            stems.install(lambda m, f: (self._ui(self.progress.set_text, m),
+                                        self._ui(self.progress.set_fraction, f)),
+                          lambda line: self._ui(self.write, "   " + line))
+            self._ui(self.write, "✔ Profi-Modus installiert. Das KI-Modell (ca. 80 MB) wird beim "
+                                 "ersten Einsatz einmalig geladen.")
+            self._ui(self._stems_state, True)
+            self._ui(self.cb_stems.set_active, True)
+        except Cancelled:
+            self._ui(self.write, "Installation abgebrochen.")
+        except EngineError as e:
+            self._ui(self.write, f"✘ {e}")
+        self._ui(self.stems_install.set_sensitive, True)
+        self._ui(self._finish, "Bereit")
+
     # ------------------------------------------------------ ordner überwachen
     def on_pick_watch(self, _b) -> None:
         dialog = Gtk.FileDialog(title="Ordner zum Überwachen wählen")
@@ -713,6 +791,7 @@ class Window(Gtk.ApplicationWindow):
             "presence": self.cb_presence, "exciter": self.cb_exciter,
             "dyneq": self.cb_dyneq, "multiband": self.cb_multiband, "air": self.cb_air,
             "saturation": self.saturation,
+            "stems": self.cb_stems, "vocal_gain": self.vocal_gain, "punch": self.punch,
             "strength": self.strength, "pv_pos": self.pv_pos,
         }
 

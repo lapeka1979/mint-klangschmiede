@@ -55,6 +55,19 @@ sudo apt install ./mint-klangschmiede_*_all.deb
 
 Danach steht „Klangschmiede“ im Menü. Songs können per Drag & Drop (auch ganze Ordner), über „Ordner …“ oder über „Öffnen mit“ hineingegeben werden. In der Songliste steht neben jedem Song sein Status (Lautheit, läuft, fertig mit vorher → nachher, Fehler). Der Ordner-Knopf neben „Abbrechen“ öffnet die fertigen Dateien im Dateimanager.
 
+## Profi-Modus: Stem-Trennung
+
+Mit „Installieren …“ wird [Demucs](https://github.com/adefossez/demucs) samt PyTorch (ca. 1,2 GB, einmalig, braucht Internet) in eine eigene Umgebung unter `~/.local/share/mint-klangschmiede/stems-venv` installiert. Das System bleibt unberührt. Wer den Ordner löscht, entfernt alles wieder.
+
+Ist „Stem-Trennung“ an, wird jeder Song per KI in **Gesang, Drums, Bass und Rest** zerlegt und jede Spur einzeln bearbeitet:
+
+- **Gesang**: dynamischer De-Esser und Schärfe-Zähmung nur auf der Stimme, leichte Präsenz, sanfte Kompression, Lautstärke −3 … +3 dB einstellbar
+- **Drums**: Kompressor mit langsamem Attack, der die Anschläge durchlässt (Regler „Drum-Punch“)
+- **Bass**: Mono und verdichtet
+- **Rest**: Mitten leicht entschlackt
+
+Danach wird neu gemischt und die normale Mastering-Kette läuft über den neuen Mix. Dauer: etwa 1–2 Minuten pro Song (CPU).
+
 ## Ordner überwachen
 
 Schalter „Ordner überwachen“ einschalten (Standard: Downloads). Jeder neue Song, der dort landet, wird automatisch gemastert und in den Unterordner `klangschmiede` gelegt. Schon vorhandene Dateien werden nicht angefasst. Mit „Jeden Song automatisch einstellen“ bekommt jeder Song seine eigene Empfehlung.

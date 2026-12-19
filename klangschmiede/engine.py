@@ -44,6 +44,10 @@ class Settings:
     multiband: bool = True         # Kompression in 3 Bändern statt einem
     air: bool = True               # Seiten-Signal ab 8 kHz +2 dB („Luft“, wirkt breiter)
     saturation: float = 0.2        # sanfte Wärme (0 = aus)
+    # Profi-Modus (Stem-Trennung, braucht installiertes Demucs)
+    stems: bool = False
+    vocal_gain: float = 0.0        # Gesang lauter/leiser in dB (−3 … +3)
+    punch: float = 0.5             # Drum-Punch 0..1
     trim_silence: bool = True      # Stille am Anfang/Ende entfernen
     fade_out: float = 0.0          # Ausblenden am Ende in Sekunden (0 = aus)
     width: float = 1.0             # Stereobreite (1.0 = unverändert)
@@ -405,6 +409,16 @@ def master_file(
     work_input = src
     tmpdir = tempfile.mkdtemp(prefix="klangschmiede-")
     try:
+        if s.stems:
+            from . import stems as stem_mod
+            outer = say
+            stem_files = stem_mod.separate(work_input, tmpdir, lambda m, f: outer(m, 0.02 + 0.43 * f))
+            outer("Spuren werden einzeln bearbeitet und neu gemischt …", 0.46)
+            work_input = os.path.join(tmpdir, "remix.wav")
+            stem_mod.remix(stem_files, work_input, s.vocal_gain, s.punch)
+            for f in stem_files.values():
+                f.unlink(missing_ok=True)
+            say = lambda m, f: outer(m, 0.5 + 0.5 * f)  # noqa: E731  restliche Schritte
         if s.reference:
             say("Referenz wird analysiert …", 0.05)
             from . import match  # numpy/scipy nur hier nötig

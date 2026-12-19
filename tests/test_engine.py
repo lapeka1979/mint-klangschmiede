@@ -229,6 +229,20 @@ class EngineTest(unittest.TestCase):
             self.assertAlmostEqual(r.lufs, -14, delta=1.0)
             self.assertLessEqual(r.true_peak, -0.7)
 
+    def test_stem_remix_ohne_demucs(self):
+        """Neu-Mischen mit vier künstlichen Spuren (Demucs selbst testet der CI-Job „Profi-Modus“)."""
+        from klangschmiede import stems
+        parts = {}
+        for name, flt in (("vocals", "sine=f=440:d=6"), ("drums", "anoisesrc=d=6:a=0.1"),
+                          ("bass", "sine=f=60:d=6"), ("other", "sine=f=1000:d=6")):
+            parts[name] = self.dir / f"stem_{name}.wav"
+            subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi", "-i", flt,
+                            "-ac", "2", "-ar", "44100", str(parts[name])], check=True)
+        out = self.dir / "remix.wav"
+        stems.remix(parts, str(out), vocal_gain_db=2.0)
+        from klangschmiede.engine import duration
+        self.assertAlmostEqual(duration(str(out)), 6, delta=0.2)
+
 
 if __name__ == "__main__":
     unittest.main()
