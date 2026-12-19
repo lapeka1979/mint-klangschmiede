@@ -326,6 +326,11 @@ class Window(Gtk.ApplicationWindow):
         self.external_quality_button.set_tooltip_text("Markierten Song mit einer bereits bearbeiteten Datei vergleichen; keine neue Bearbeitung")
         self.external_quality_button.connect("clicked", self.on_external_quality)
         root.append(self.external_quality_button)
+        self.diagnostic_button = Gtk.Button(label="Zeitliche Klangdiagnose …")
+        self.diagnostic_button.set_tooltip_text("Messbare Klangauffälligkeiten mit Zeitstempeln, ohne Bearbeitung")
+        self.diagnostic_button.connect("clicked", self.on_diagnostic)
+        root.append(self.diagnostic_button)
+
         keys = Gtk.EventControllerKey()
         keys.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
         keys.connect("key-pressed", self.on_key)
@@ -870,6 +875,60 @@ class Window(Gtk.ApplicationWindow):
             self.quality_details.set_text(pv.report_errors.get(name, "Keine Messdaten."))
             self.quality_expander.set_sensitive(bool(pv.report_errors.get(name)))
 
+    def on_diagnostic(self, _button):
+        if self.busy or self.blind_window:
+            return
+        src = self._selected_file()
+        if not src:
+            self.write("Bitte zuerst einen Song auswählen.")
+            return
+        self._run_background(self._diagnostic_worker, src)
+
+    def _diagnostic_worker(self, src):
+        from .diagnostics import inspect
+        try:
+            self._ui(self.progress.set_text, "Zeitliche Klangdiagnose …")
+            result = inspect(src)
+            self._ui(self._show_diagnostic, src, result)
+        except Cancelled:
+            self._ui(self.write, "Klangdiagnose abgebrochen.")
+        except (EngineError, OSError, ValueError, MemoryError) as e:
+            self._ui(self.write, f"Klangdiagnose fehlgeschlagen: {e}")
+        finally:
+            self._ui(self._finish, "Bereit")
+
+    def _show_diagnostic(self, src, result):
+        if self.closing:
+            return
+        dialog = Gtk.Window(title="Zeitliche Klangdiagnose", transient_for=self, modal=True)
+        dialog.set_default_size(700, 550)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10,
+                      margin_start=14, margin_end=14, margin_top=14, margin_bottom=14)
+        box.append(Gtk.Label(label=Path(src).name, xalign=0, wrap=True))
+        detail = Gtk.TextView(editable=False, cursor_visible=False, wrap_mode=Gtk.WrapMode.WORD_CHAR)
+        detail.get_buffer().set_text(result.text())
+        scroll = Gtk.ScrolledWindow(vexpand=True)
+        scroll.set_child(detail)
+        box.append(scroll)
+        candidates = [r for r in result.regions if r.band in ("demud", "tame_highs")]
+        if candidates:
+            region = max(candidates, key=lambda r: r.excess_db)
+            jump = Gtk.Button(label=f"Hör-Ausschnitt um {region.start:.1f} s setzen")
+            def select(*_):
+                if self._selected_file() != src:
+                    self.write("Bitte zuerst die analysierte Datei auswählen.")
+                else:
+                    start = max(0, min(result.seconds-30, (region.start+region.end)/2-15))
+                    self.pv_pos.set_value(100 * start / result.seconds)
+                dialog.close()
+            jump.connect("clicked", select)
+            box.append(jump)
+        close = Gtk.Button(label="Schließen")
+        close.connect("clicked", lambda *_: dialog.close())
+        box.append(close)
+        dialog.set_child(box)
+        dialog.present()
+
     def on_external_quality(self, _b):
         if self.busy:
             return
@@ -944,7 +1003,7 @@ class Window(Gtk.ApplicationWindow):
         def refresh():
             try:
                 info.set_text("Nur adaptive Blindbewertungen werden lokal gespeichert. "
-                              "Keine Audiodateien oder Dateinamen.\n\n" +
+                              "Keine Audiodateien oder Dateinamen. Ältere Bewertungen des globalen EQ bleiben gespeichert, werden aber nicht mit lokalen EQ-Bewertungen vermischt.\n\n" +
                               "\n\n".join(self.preferences.summary(fmt) for fmt in ("wav", "wav16", "flac", "mp3")))
             except Exception as e:
                 info.set_text(f"Hörpräferenzen nicht lesbar: {e}")
@@ -1297,6 +1356,7 @@ class Window(Gtk.ApplicationWindow):
         self.compare_build.set_sensitive(False)
         self.adaptive_build.set_sensitive(False)
         self.external_quality_button.set_sensitive(False)
+        self.diagnostic_button.set_sensitive(False)
         self.pv_build.set_sensitive(False)
         self.save_variant_button.set_sensitive(False)
         self.blind_button.set_sensitive(False)
@@ -1323,6 +1383,7 @@ class Window(Gtk.ApplicationWindow):
         self.compare_build.set_sensitive(True)
         self.adaptive_build.set_sensitive(True)
         self.external_quality_button.set_sensitive(True)
+        self.diagnostic_button.set_sensitive(True)
         self.save_variant_button.set_sensitive(bool(self.players))
         self.blind_button.set_sensitive(bool(self.players and self.preview and self.preview.matched))
         self.preferences_button.set_sensitive(True)

@@ -8,9 +8,10 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from typing import Callable
 
-from . import advisor
+from . import diagnostics
 from .comparison import Comparison, ORIGINAL, render_comparison
-from .engine import EngineError, PRESETS, analyze
+from .engine import Cancelled, EngineError, PRESETS, duration
+from .quality import signature
 
 BASELINE = "0 % · Originalgetreu"
 PEAK_ONLY = "Nur Pegelschutz"
@@ -62,9 +63,10 @@ def intensities(maximum: int) -> list[int]:
 def build_candidates(path: str, fmt: str, maximum: int):
     """Analyse einmalig, anschließend feste identische Effekte, nur Stärke variiert."""
     strengths = intensities(maximum)
-    advice = advisor.recommend(path, conservative=True)
-    enabled = [key for key in TARGETS if advice.changes.get(key)]
-    before = analyze(path)
+    diagnosis = diagnostics.inspect(path)
+    regions = diagnosis.correction_regions()
+    enabled = list(regions)
+    before = diagnosis.level
     base = replace(PRESETS["Dynamic & Punch"], formats=(fmt,), preserve_dynamics=True,
                    preserve_level=True, true_peak=PEAK_TARGET, intelligent=False,
                    trim_silence=False, stems=False, reference=None)
@@ -78,20 +80,22 @@ def build_candidates(path: str, fmt: str, maximum: int):
     for p in strengths if enabled else []:
         label = f"{p} % · Sanfte Korrektur"
         variants[label] = replace(base, intensity=p/100,
-                                  demud="demud" in enabled, tame_highs="tame_highs" in enabled)
+                                  demud="demud" in enabled, tame_highs="tame_highs" in enabled,
+                                  dynamic_regions=regions)
         values[label] = p
     notes = ["Dynamikschutz; keine Stem-Trennung, keine Stereo-Änderung, kein Limiter.",
-             "Auswahl nach Gesamtsong-Messung und Hör-Ausschnitt; 0 % ist Format-Referenz."]
+             "Auswahl nach Gesamtsong-Messung, Hör-Ausschnitt und längstem markiertem Zeitraum je Zielband; 0 % ist Format-Referenz."]
     if enabled:
         notes.append("Geprüfte Bereiche: " + ", ".join(TARGETS[k] for k in enabled) +
                      ". Spektrale Auffälligkeiten sind keine erwiesenen Klangfehler.")
     else:
         notes.append("Keine eindeutige EQ-Korrektur empfohlen. Keine überflüssigen EQ-Exporte.")
+    notes.extend(diagnosis.text().splitlines())
     return variants, values, enabled, notes
 
 
 def evaluate(comparison: Comparison, values: dict[str, int], enabled: list[str],
-             notes: list[str]) -> AdaptiveResult:
+             notes: list[str], local_effects: dict[str, dict[str, float]] | None = None) -> AdaptiveResult:
     baseline = comparison.full_reports.get(BASELINE)
     candidates, suitable = [], []
     def report_usable(rep):
@@ -122,6 +126,8 @@ def evaluate(comparison: Comparison, values: dict[str, int], enabled: list[str],
                 b = report.master.focus_db.get(key)
                 if a is not None and b is not None:
                     effects[key] = b-a
+        if local_effects is not None:
+            effects = local_effects.get(name, {})
         if warnings is None:
             status = "Nicht zuverlässig messbar"
             details = ["Gesamtsong- oder Ausschnittsmessung fehlt bzw. enthält Stille."]
@@ -147,7 +153,7 @@ def evaluate(comparison: Comparison, values: dict[str, int], enabled: list[str],
             suitable.append((p, name))
         else:
             status = "Keine eindeutige Zielkorrektur"
-            details = ["Keine messbare mittlere Absenkung von mindestens 0,2 dB oder gegenläufige Änderung."]
+            details = ["Keine messbare Zielbandabsenkung von mindestens 0,2 dB oder gegenläufige Änderung."]
         candidates.append(Candidate(name, p, status, effects, details))
     if suitable:
         _, name = min(suitable)
@@ -162,12 +168,63 @@ def evaluate(comparison: Comparison, values: dict[str, int], enabled: list[str],
     return AdaptiveResult(comparison, candidates, name, reason, notes)
 
 
+def measure_local_effects(comparison: Comparison, regions: dict[str, tuple[tuple[float, float], ...]],
+                          progress=None) -> dict[str, dict[str, float]]:
+    """Ausgabeformat-Effekte in demselben lokalen Zeitfenster vergleichen."""
+    measured = {name: {} for name in comparison.exports}
+    for key, spans in regions.items():
+        start, end = max(spans, key=lambda span: span[1]-span[0])
+        base = None
+        try:
+            base = signature(str(comparison.exports[BASELINE]), start=start, seconds=end-start).focus_db.get(key)
+        except Cancelled:
+            raise
+        except (EngineError, OSError, ValueError, MemoryError):
+            continue
+        if base is None:
+            continue
+        for name, path in comparison.exports.items():
+            if name in (BASELINE, PEAK_ONLY):
+                continue
+            if progress:
+                progress(f"Lokale Zielbandmessung: {name}", 0.99)
+            try:
+                value = signature(str(path), start=start, seconds=end-start).focus_db.get(key)
+                if value is not None:
+                    measured[name][key] = value-base
+            except Cancelled:
+                raise
+            except (EngineError, OSError, ValueError, MemoryError):
+                continue
+    return measured
+
+
+def choose_preview_fraction(total: float, seconds: float, fraction: float,
+                            regions: dict[str, tuple[tuple[float, float], ...]]) -> float:
+    """Falls der ursprüngliche Ausschnitt keine Korrektur enthält, verschieben."""
+    spans = [span for values in regions.values() for span in values]
+    if not spans or total <= seconds or total <= 0:
+        return fraction
+    start = min(total-seconds, total*max(0., min(1., fraction)))
+    if any(min(start+seconds, b)-max(start, a) >= min(2., seconds, b-a) - 1e-6
+           for a,b in spans):
+        return fraction
+    a,b = max(spans, key=lambda span: span[1]-span[0])
+    return max(0., min(total-seconds, (a+b-seconds)/2))/total
+
+
 def render_adaptive(path: str, fmt: str = "wav", maximum: int = 35, start_fraction: float = 0.4,
                     seconds: float = 30, level_match: bool = True,
                     progress: Callable[[str, float], None] | None = None) -> AdaptiveResult:
     say = progress or (lambda msg, frac: None)
     say("Adaptiver Assistent: Original wird analysiert", 0.0)
     variants, values, enabled, notes = build_candidates(path, fmt, maximum)
+    regions = next((s.dynamic_regions for s in variants.values() if s.dynamic_regions), {})
+    if regions:
+        fraction = choose_preview_fraction(duration(path), seconds, start_fraction, regions)
+        if fraction != start_fraction:
+            notes.append("Hör-Ausschnitt automatisch zu einem markierten Zeitraum verschoben, damit die Korrektur hörbar verglichen werden kann.")
+        start_fraction = fraction
     comparison = render_comparison(path, variants, start_fraction=start_fraction, seconds=seconds,
                                    level_match=level_match, progress=lambda m, f: say(m, f*0.98),
                                    measure_full=True)
@@ -179,7 +236,8 @@ def render_adaptive(path: str, fmt: str = "wav", maximum: int = 35, start_fracti
             if rep and rep.suggested_intensity is not None:
                 rep.suggested_intensity = None
                 rep.advice = "Nur konstanter Pegelschutz; bei Klangabweichung Zielformat und Codec prüfen."
-        result = evaluate(comparison, values, enabled, notes)
+        effects = measure_local_effects(comparison, regions, say) if regions else None
+        result = evaluate(comparison, values, enabled, notes, effects)
         say("Adaptiver Hörvergleich bereit", 1.0)
         return result
     except BaseException:

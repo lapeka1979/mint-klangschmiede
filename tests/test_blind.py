@@ -92,6 +92,16 @@ class BlindTest(unittest.TestCase):
         self.assertFalse(self.store.counts("wav"))
         self.assertFalse(self.store.counts("mp3"))
 
+    def test_previous_global_stength_votes_are_not_reused_for_local_eq(self):
+        from contextlib import closing
+        with closing(self.store._open()) as conn, conn:
+            conn.execute("INSERT INTO votes VALUES (?, ?, ?)", ("legacy", "wav", 20))
+        self.assertFalse(self.store.counts("wav"))
+        self.vote("legacy", 1)
+        self.assertEqual(self.store.counts("wav"), {10: 1})
+        with closing(self.store._open()) as conn:
+            self.assertEqual(conn.execute("SELECT COUNT(*) FROM votes").fetchone()[0], 2)
+
     def test_minimum_evidence_and_no_override_of_quality_warnings(self):
         self.vote("a", 1)
         self.vote("b", 1)

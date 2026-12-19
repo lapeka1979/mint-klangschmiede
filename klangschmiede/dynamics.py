@@ -79,7 +79,8 @@ def band_reduction(x: np.ndarray, sr: int, band: Band, amount: float = 1.0) -> n
     return _smooth(red, sr, band.attack_ms, band.release_ms)
 
 
-def apply_band(x: np.ndarray, sr: int, band: Band, amount: float = 1.0) -> tuple[np.ndarray, float]:
+def apply_band(x: np.ndarray, sr: int, band: Band, amount: float = 1.0,
+               regions: tuple[tuple[float, float], ...] | None = None) -> tuple[np.ndarray, float]:
     """Wendet ein dynamisches Band an. Gibt (Signal, mittlere Absenkung in dB) zurück."""
     red_db = band_reduction(x, sr, band, amount)
     if not red_db.any():
@@ -87,17 +88,42 @@ def apply_band(x: np.ndarray, sr: int, band: Band, amount: float = 1.0) -> tuple
     k_frames = 1 - 10 ** (-red_db / 20)  # Anteil des Bandes, der abgezogen wird
     t_frames = (np.arange(len(k_frames)) + 0.5) * FRAME
     k = np.interp(np.arange(len(x)), t_frames, k_frames).astype(np.float32)
+    if regions is not None:
+        # Nur innerhalb bestätigter Zeitfenster; 50 ms weiche Flanken innerhalb
+        # der Grenzen, keine Absenkung außerhalb (auch kein Release-Überhang).
+        gated = np.zeros_like(k)
+        for start, end in regions:
+            a = max(0, min(len(k), round(start*sr)))
+            b = max(a, min(len(k), round(end*sr)))
+            if b <= a:
+                continue
+            ramp = min(round(sr*0.05), (b-a)//2)
+            gated[a:b] = k[a:b]
+            if ramp:
+                gated[a:a+ramp] *= np.linspace(0, 1, ramp, dtype=np.float32)
+                gated[b-ramp:b] *= np.linspace(1, 0, ramp, dtype=np.float32)
+        k = gated
+        if not k.any():
+            return x, 0.0
     sos = signal.butter(2, [band.low, min(band.high, sr / 2 * 0.95)], "bandpass", fs=sr, output="sos")
     banded = signal.sosfiltfilt(sos, x, axis=0).astype(np.float32)
     y = x - banded * k[:, None]
-    return y, float(red_db.mean())
+    if regions is None:
+        avg = float(red_db.mean())
+    else:
+        # Absenkung nach Zeitmaske; nur kleine Blöcke für die Statistik.
+        avg = sum(float(np.sum(-20*np.log10(np.maximum(1-k[i:i+sr], 1e-8)), dtype=np.float64))
+                  for i in range(0, len(k), sr)) / len(k)
+    return y, avg
 
 
 def process(x: np.ndarray, sr: int, harsh: bool, mud: bool, sibilance: bool = True,
-            amount: float = 1.0) -> tuple[np.ndarray, dict]:
+            amount: float = 1.0,
+            regions: dict[str, tuple[tuple[float, float], ...]] | None = None) -> tuple[np.ndarray, dict]:
     stats = {}
-    for flag, band in ((mud, MUD), (harsh, HARSH), (sibilance and harsh, SIBILANCE)):
+    for flag, band, key in ((mud, MUD, "demud"), (harsh, HARSH, "tame_highs"),
+                            (sibilance and harsh, SIBILANCE, "tame_highs")):
         if flag:
-            x, avg = apply_band(x, sr, band, amount)
+            x, avg = apply_band(x, sr, band, amount, None if regions is None else regions.get(key, ()))
             stats[band.name] = avg
     return x, stats

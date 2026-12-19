@@ -67,6 +67,7 @@ class Settings:
     intelligent: bool = False      # konservative, songbezogene Analyse
     preserve_dynamics: bool = False  # ausschließlich konstanter Pegel statt Limiter
     preserve_level: bool = False   # nicht auf einen festen LUFS-Wert zwingen
+    dynamic_regions: dict[str, tuple[tuple[float, float], ...]] | None = None  # Zeitmasken für adaptiven EQ
 
 
 INTELLIGENT_PRESET = "Intelligent"
@@ -472,7 +473,9 @@ def master_file(
             from . import dynamics, match
             channels = native_channels(work_input) if s.preserve_dynamics else 2
             x = match.decode(work_input, s.sample_rate, channels=channels or 2)
-            y, stats = dynamics.process(x, s.sample_rate, harsh=s.tame_highs, mud=s.demud, amount=s.intensity)
+            y, stats = dynamics.process(x, s.sample_rate, harsh=s.tame_highs, mud=s.demud,
+                                        amount=s.intensity, regions=s.dynamic_regions,
+                                        sibilance=s.dynamic_regions is None)
             del x
             if stats and any(v > 0 for v in stats.values()):
                 say("Dynamischer EQ: " + ", ".join(f"{k} Ø −{v:.1f} dB" for k, v in stats.items()), 0.28)

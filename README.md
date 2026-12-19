@@ -97,6 +97,9 @@ besser klingt.
 
 ## Version 2.3 – Adaptiver Mastering-Assistent
 
+Hinweis: Ab 2.5 ersetzt die zeitliche Klangdiagnose die globale Spektralheuristik
+für die adaptive Kandidatenwahl (siehe unten).
+
 Im Vorhörbereich **Adaptiver Assistent** wählen und eine maximale Intensität
 (5–50 %, Standard 35 %) festlegen. Der Assistent verwendet das erste ausgewählte
 Ausgabeformat und eine eigene, dynamikgeschützte Mastering-Kette. Manuelle
@@ -156,6 +159,50 @@ Eine bevorzugte EQ-Stärke wird nur bei einem aktuell messbar geeigneten
 Kandidaten empfohlen. Die Messregeln bleiben unverändert; keine automatische
 Klangänderung oder Modelltraining. Unter **Hörpräferenzen** lassen sich die
 Bewertungen ansehen und nach Bestätigung löschen.
+
+## Version 2.5 – Zeitliche Klangdiagnose
+
+**Zeitliche Klangdiagnose** neben dem Vorhörbereich analysiert den ausgewählten
+Song ohne Export. Alternativ:
+
+```bash
+mint-klangschmiede --cli song.m4a --klangdiagnose
+```
+
+- Energieanteile der Frequenzbänder werden pro Sekunde über alle Kanäle gemessen,
+  nicht aus einer Mono-Summe. Leise Fenster werden ausgeschlossen.
+- Markiert werden mindestens zwei aufeinanderfolgende Fenster, deren Anteil um
+  mindestens 6 dB über dem Median desselben Songs liegt und einen bandbezogenen
+  Mindestanteil erreicht (Bass 60–180 Hz, Tiefmitten 200–500 Hz, Präsenz
+  2–4 kHz, Höhen 5–10 kHz). Präsenzrückgang wird bei ausreichend vorhandener
+  Präsenz im Median auch als relativer Abfall gemeldet.
+- Mindestens fünf aktive Fenster sind notwendig. Kurze Einzelereignisse,
+  gleichbleibende Klangbalance und nicht messbare Frequenzbänder werden nicht
+  als zeitliche Auffälligkeit gemeldet.
+- Die Diagnose enthält Zeitgrenzen; der GTK-Dialog kann den Vorschauausschnitt
+  auf die deutlichste EQ-Kandidatenstelle setzen.
+- Im adaptiven Assistenten lösen ausschließlich Tiefmitten-/Höhen-Zeitfenster
+  EQ-Kandidaten aus. Die vorhandene dynamische EQ-Absenkung ist auf diese
+  Fenster begrenzt, mit 50-ms-Flanken innerhalb der Grenzen. Enthält die
+  gewählte Vorschau keine ausreichende Überlappung, wird sie zu einem
+  markierten Abschnitt verschoben. Keine zusätzliche
+  Sibilanzbearbeitung, kein Bass-/Präsenz-Boost, kein automatisches
+  Stem-Mastering. Konstanter Pegelschutz bleibt separat möglich.
+- Die Wirkung wird für jedes Zielband im längsten markierten Zeitfenster
+  gegenüber der 0-%-Formatreferenz kontrolliert (mindestens 0,2 dB Absenkung,
+  keine gegenläufige Änderung >0,2 dB). Gesamtsong- und Ausschnitts-
+  Qualitätswarnungen bleiben Ausschlussgründe. Das testet Wirkung, nicht
+  subjektive Verbesserung. Alte globale EQ-Blindbewertungen bleiben lokal
+  gespeichert, werden aber nicht als Präferenzen für den neuen lokalen EQ
+  verwendet; neue Bewertungen beginnen getrennt.
+
+Diese heuristische Analyse erkennt weder die Herkunft aus Suno/Mureka noch
+Stimmen, KI-Flirren oder Überkompression zuverlässig. Geringe Crest-/LRA-Werte
+sind ein Dynamikhinweis, kein Beweis einer Kompression. Ein gleichmäßig
+auffälliges Spektrum kann unbemerkt bleiben; natürliche Instrumente können
+relative Ausreißer erzeugen. Der normale Intelligent-Modus und manuelle
+Profile behalten ihre bisherigen Einstellungen. Der Blindhörvergleich bleibt
+die Entscheidungsgrundlage.
 
 ## Was es macht
 

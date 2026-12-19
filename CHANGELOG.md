@@ -1,5 +1,14 @@
 # Änderungsprotokoll
 
+## 2.5.0 – Zeitliche Klangdiagnose und lokaler adaptiver EQ
+
+- Zeitfensteranalyse mit songinternen Referenzwerten, Aktivitäts- und Mindestdauerprüfung; Bass, Tiefmitten, Präsenz und Höhen mit Zeitstempeln.
+- Eigenständige rein lesende Diagnose in GTK und CLI, mit Vorschauposition für auffällige Abschnitte.
+- Adaptiver Assistent erzeugt EQ-Kandidaten nur bei lokalen Tiefmitten-/Höhen-Ausreißern; weich begrenzte Zeitmasken schützen übrige Stellen.
+- Wirkung im längsten markierten Abschnitt pro Zielband gegen die Format-Referenz prüfen; bestehende globale Qualitätsprüfungen bleiben wirksam.
+- Adaptiver Hör-Ausschnitt auf Korrekturfenster ausgerichtet; neue lokale EQ-Bewertungen getrennt von älteren globalen Bewertungen.
+- Keine Behauptung, KI-Artefakte oder Stimmen aus einer Stereomischung sicher zu erkennen.
+
 ## 2.4.0 – Blindhörvergleich und lokale Hörpräferenzen
 
 - Zufallssortierte anonyme Varianten; unabhängige Nachmessung der Wiedergabepegel (max. 0,3 LU Differenz).

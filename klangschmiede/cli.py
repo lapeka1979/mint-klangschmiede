@@ -34,6 +34,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--ziel", help="Ausgabeordner (Standard: Unterordner 'klangschmiede')")
     p.add_argument("--formate", default="wav,mp3", help="wav,flac,mp3")
     p.add_argument("--nur-analyse", action="store_true")
+    p.add_argument("--klangdiagnose", action="store_true", help="Zeitliche Klanghinweise ohne Bearbeitung")
     p.add_argument("--qualitaetsvergleich", metavar="MASTER",
                    help="Original und vorhandenen Master ohne neue Bearbeitung vergleichen")
     p.add_argument("--original-start", type=float, default=0, metavar="SEK")
@@ -41,6 +42,20 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--vergleich-dauer", type=float, metavar="SEK")
     p.add_argument("--qualitaet-json", action="store_true", help="Qualitätsvergleich als JSON ausgeben")
     a = p.parse_args(argv)
+    if a.klangdiagnose:
+        if (len(a.dateien) != 1 or a.adaptiv or a.ueberwachen or a.varianten or a.profi
+                or a.profi_installieren or a.referenz or a.instrumental or a.spuren
+                or a.nur_analyse or a.qualitaetsvergleich or a.auto or a.intensitaet is not None
+                or a.preset != "Intelligent" or a.qualitaet_json or a.original_start
+                or a.master_start or a.vergleich_dauer is not None):
+            p.error("--klangdiagnose benötigt genau eine Datei ohne weitere Bearbeitungs- oder Analyse-Modi.")
+        from .diagnostics import inspect
+        try:
+            print(inspect(a.dateien[0]).text())
+            return 0
+        except (EngineError, OSError, ValueError, MemoryError) as e:
+            print(e, file=sys.stderr)
+            return 1
     if a.adaptiv:
         if (len(a.dateien) != 1 or a.ueberwachen or a.varianten or a.profi or a.profi_installieren
                 or a.referenz or a.instrumental or a.spuren or a.nur_analyse or a.qualitaetsvergleich

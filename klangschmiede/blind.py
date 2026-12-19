@@ -16,6 +16,9 @@ from .engine import EngineError, analyze
 
 LEVEL_TOLERANCE = 0.3  # LU, tatsächlich gemessene Ausschnittslautheit
 MIN_SONGS = 3
+# Stärke bedeutet ab 2.5 lokale statt globale Bearbeitung. Alte Bewertungen
+# bleiben erhalten, werden aber nicht als Nachweis für neue Verfahren verwendet.
+PREFERENCE_SCHEMA = ":local-v1"
 
 
 @dataclass
@@ -107,7 +110,7 @@ class PreferenceStore:
         strength = None if winner is None else session.strengths[winner]
         with closing(self._open()) as conn, conn:
             conn.execute("INSERT OR REPLACE INTO votes VALUES (?, ?, ?)",
-                         (session.song_hash, session.format, strength))
+                         (session.song_hash, session.format + PREFERENCE_SCHEMA, strength))
         return True
 
     def counts(self, fmt: str) -> Counter:
@@ -115,7 +118,7 @@ class PreferenceStore:
             return Counter()
         with closing(self._open()) as conn:
             return Counter(dict(conn.execute(
-                "SELECT strength, count(*) FROM votes WHERE format=? GROUP BY strength", (fmt,))))
+                "SELECT strength, count(*) FROM votes WHERE format=? GROUP BY strength", (fmt + PREFERENCE_SCHEMA,))))
 
     def clear(self):
         if self.path.exists():

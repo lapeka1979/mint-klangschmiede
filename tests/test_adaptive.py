@@ -10,7 +10,7 @@ import numpy as np
 
 from klangschmiede.adaptive import (BASELINE, PEAK_ONLY, build_candidates, evaluate,
                                    intensities, render_adaptive)
-from klangschmiede.advisor import Advice
+from klangschmiede.diagnostics import Diagnosis
 from klangschmiede.comparison import Comparison, ORIGINAL, save_variant
 from klangschmiede.engine import Analysis, EngineError
 from klangschmiede.quality import BANDS, Signature, compare_signatures
@@ -81,8 +81,8 @@ class AdaptiveTest(unittest.TestCase):
         self.assertIsNone(result.recommended)
 
     def test_no_useless_renders_when_no_advice(self):
-        with patch("klangschmiede.adaptive.advisor.recommend", return_value=Advice()), \
-             patch("klangschmiede.adaptive.analyze", return_value=Analysis(-14, -3, 5)):
+        with patch("klangschmiede.adaptive.diagnostics.inspect",
+                   return_value=Diagnosis(10, [], 10, 12, Analysis(-14, -3, 5))):
             variants, values, enabled, _ = build_candidates("test.wav", "wav", 35)
         self.assertEqual(list(variants), [BASELINE])
         self.assertEqual(values, {BASELINE: 0})
@@ -91,24 +91,21 @@ class AdaptiveTest(unittest.TestCase):
     def test_real_render_and_full_reports(self):
         with tempfile.TemporaryDirectory() as folder:
             src = Path(folder) / "source.wav"
-            t = np.arange(48000 * 4) / 48000
-            x = 0.08*np.sin(2*np.pi*440*t) + 0.22*np.sin(2*np.pi*7000*t)*((t>1)&(t<2.8))
+            t = np.arange(48000 * 8) / 48000
+            x = 0.08*np.sin(2*np.pi*440*t) + 0.22*np.sin(2*np.pi*7000*t)*((t>=2)&(t<4))
             x = np.stack([x, x], axis=1).astype(np.float32)
             subprocess.run(["ffmpeg", "-v", "error", "-f", "f32le", "-ar", "48000", "-ac", "2",
                             "-i", "-", "-c:a", "pcm_s24le", str(src)], input=x.tobytes(), check=True)
             data = src.read_bytes()
-            # Deterministic target: selection algorithm is tested against actual
-            # rendering rather than relying on a genre heuristic for a test tone.
-            with patch("klangschmiede.adaptive.advisor.recommend",
-                       return_value=Advice(changes={"tame_highs": True})):
-                result = render_adaptive(str(src), "wav", maximum=20, seconds=2)
+            # Real localized detection, rendering and measurement on the same artificial signal.
+            result = render_adaptive(str(src), "wav", maximum=20, seconds=2)
             try:
                 self.assertEqual(len(result.comparison.exports), 3)
                 for name, path in result.comparison.exports.items():
                     self.assertTrue(path.exists())
                     self.assertIn(name, result.comparison.full_reports)
                     self.assertIn(name, result.comparison.reports)
-                    self.assertGreater(result.comparison.full_reports[name].original.seconds, 3.9)
+                    self.assertGreater(result.comparison.full_reports[name].original.seconds, 7.9)
                     self.assertAlmostEqual(result.comparison.reports[name].original.seconds, 2, places=2)
                 self.assertEqual(src.read_bytes(), data)
                 if result.recommended:
