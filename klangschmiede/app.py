@@ -104,8 +104,10 @@ class Window(Gtk.ApplicationWindow):
         self.cb_bass = Gtk.CheckButton(label="Bass in Mono (unter 120 Hz)", active=True)
         self.cb_boost = Gtk.CheckButton(label="Dünnen Bass anheben (90 Hz)")
         self.cb_trim = Gtk.CheckButton(label="Stille am Anfang/Ende entfernen", active=True)
+        self.cb_presence = Gtk.CheckButton(label="Gesang hervorheben (3 kHz)")
+        self.cb_exciter = Gtk.CheckButton(label="Glanz: fehlende Höhen über 16 kHz ergänzen")
         for cb in (self.cb_highpass, self.cb_highs, self.cb_mud, self.cb_bass,
-                   self.cb_boost, self.cb_trim):
+                   self.cb_boost, self.cb_trim, self.cb_presence, self.cb_exciter):
             fixes.append(cb)
         root.append(fixes)
 
@@ -193,6 +195,27 @@ class Window(Gtk.ApplicationWindow):
         out.append(self.dir_label)
         root.append(out)
 
+        # --- Ordner überwachen --------------------------------------------
+        watch_box = Gtk.Box(spacing=8)
+        self.watch_switch = Gtk.Switch(valign=Gtk.Align.CENTER)
+        self.watch_switch.connect("notify::active", self.on_watch_toggle)
+        watch_box.append(self.watch_switch)
+        watch_box.append(Gtk.Label(label="Ordner überwachen:"))
+        self.watch_button = Gtk.Button(label="Ordner wählen …")
+        self.watch_button.connect("clicked", self.on_pick_watch)
+        watch_box.append(self.watch_button)
+        self.watch_label = Gtk.Label(label="z. B. Downloads – neue Suno-Songs werden automatisch gemastert",
+                                     xalign=0, ellipsize=3, hexpand=True)
+        self.watch_label.add_css_class("dim-label")
+        watch_box.append(self.watch_label)
+        root.append(watch_box)
+        self.watch_folder = os.path.expanduser("~/Downloads") if os.path.isdir(
+            os.path.expanduser("~/Downloads")) else None
+        self.watcher = None
+        self.watch_queue: list[str] = []
+        if self.watch_folder:
+            self.watch_label.set_text(self.watch_folder)
+
         # --- Start + Fortschritt ------------------------------------------
         self.start = Gtk.Button(label="Mastern starten")
         self.start.add_css_class("suggested-action")
@@ -251,6 +274,8 @@ class Window(Gtk.ApplicationWindow):
             demud=self.cb_mud.get_active(),
             mono_bass=self.cb_bass.get_active(),
             bass_boost=self.cb_boost.get_active(),
+            presence=self.cb_presence.get_active(),
+            exciter=self.cb_exciter.get_active(),
             trim_silence=self.cb_trim.get_active(),
             fade_out=self.fade.get_value(),
             compression=self.compression.get_value() / 100,
@@ -374,7 +399,7 @@ class Window(Gtk.ApplicationWindow):
         c = adv.changes
         for key, cb in (("highpass", self.cb_highpass), ("tame_highs", self.cb_highs),
                         ("demud", self.cb_mud), ("mono_bass", self.cb_bass),
-                        ("bass_boost", self.cb_boost)):
+                        ("bass_boost", self.cb_boost), ("exciter", self.cb_exciter)):
             if key in c:
                 cb.set_active(bool(c[key]))
         if "compression" in c:
@@ -538,6 +563,55 @@ class Window(Gtk.ApplicationWindow):
             cr.move_to(w - 160 + i * 80, 18)
             cr.show_text(text)
 
+    # ------------------------------------------------------ ordner überwachen
+    def on_pick_watch(self, _b) -> None:
+        dialog = Gtk.FileDialog(title="Ordner zum Überwachen wählen")
+
+        def done(dlg, res):
+            try:
+                self.watch_folder = dlg.select_folder_finish(res).get_path()
+                self.watch_label.set_text(self.watch_folder)
+                if self.watch_switch.get_active():
+                    self._start_watch()
+            except GLib.Error:
+                pass
+        dialog.select_folder(self, None, done)
+
+    def on_watch_toggle(self, *_args) -> None:
+        if self.watch_switch.get_active():
+            if not self.watch_folder:
+                self.write("Bitte zuerst einen Ordner zum Überwachen wählen.")
+                self.watch_switch.set_active(False)
+                return
+            self._start_watch()
+        else:
+            self.watcher = None
+            self.write("Ordnerüberwachung aus.")
+
+    def _start_watch(self) -> None:
+        from .watcher import FolderWatcher
+        first = self.watcher is None
+        self.watcher = FolderWatcher(self.watch_folder)
+        self.write(f"Überwache {self.watch_folder}. Neue Songs landen in {self.watcher.out_dir}"
+                   + (" (jeder Song wird automatisch eingestellt)." if self.cb_auto_batch.get_active()
+                      else "."))
+        if first:
+            GLib.timeout_add_seconds(3, self._watch_tick)
+
+    def _watch_tick(self) -> bool:
+        if self.watcher is None:
+            return False  # Timer beenden
+        self.watch_queue += [f for f in self.watcher.poll() if f not in self.watch_queue]
+        if self.watch_queue and not self.busy:
+            files, self.watch_queue = self.watch_queue, []
+            self.write("Neue Songs gefunden: " + ", ".join(Path(f).name for f in files))
+            settings = self.current_settings()
+            if not settings.formats:
+                settings = replace(settings, formats=("wav", "mp3"))
+            self._run_background(self._master_worker, files, settings,
+                                 self.cb_auto_batch.get_active(), False, self.watcher.out_dir)
+        return True
+
     # ---------------------------------------------------------- einstellungen
     def _widgets(self) -> dict:
         return {
@@ -546,6 +620,7 @@ class Window(Gtk.ApplicationWindow):
             "level": self.cb_level, "compression": self.compression, "width": self.width,
             "boost": self.cb_boost, "trim": self.cb_trim, "fade": self.fade,
             "auto_batch": self.cb_auto_batch, "album": self.cb_album, "wav16": self.cb_wav16,
+            "presence": self.cb_presence, "exciter": self.cb_exciter,
             "strength": self.strength, "pv_pos": self.pv_pos,
         }
 
@@ -568,6 +643,9 @@ class Window(Gtk.ApplicationWindow):
         if data.get("reference") and os.path.exists(data["reference"]):
             self.reference = data["reference"]
             self.ref_label.set_text(Path(self.reference).name)
+        if data.get("watch_folder") and os.path.isdir(data["watch_folder"]):
+            self.watch_folder = data["watch_folder"]
+            self.watch_label.set_text(self.watch_folder)
         if data.get("out_dir") and os.path.isdir(data["out_dir"]):
             self.out_dir = data["out_dir"]
             self.dir_label.set_text(self.out_dir)
@@ -575,7 +653,8 @@ class Window(Gtk.ApplicationWindow):
     def save_settings(self) -> None:
         data = {k: (w.get_active() if isinstance(w, Gtk.CheckButton) else w.get_value())
                 for k, w in self._widgets().items()}
-        data.update(preset=self.preset_name(), reference=self.reference, out_dir=self.out_dir)
+        data.update(preset=self.preset_name(), reference=self.reference, out_dir=self.out_dir,
+                    watch_folder=self.watch_folder)
         try:
             os.makedirs(os.path.dirname(CONFIG), exist_ok=True)
             with open(CONFIG, "w", encoding="utf-8") as fh:
@@ -624,7 +703,7 @@ class Window(Gtk.ApplicationWindow):
                 self._ui(self.write, f"{Path(f).name}: {e}")
         self._ui(self._finish, "Analyse fertig")
 
-    def _master_worker(self, files, settings, auto=False, album=False) -> None:
+    def _master_worker(self, files, settings, auto=False, album=False, force_out=None) -> None:
         total = len(files)
         errors = 0
         targets = {}
@@ -642,7 +721,7 @@ class Window(Gtk.ApplicationWindow):
                 self._ui(self.write, f"Album-Messung fehlgeschlagen, normaler Modus: {e}")
         for i, f in enumerate(files):
             name = Path(f).name
-            out_dir = self.out_dir or str(Path(f).parent / "klangschmiede")
+            out_dir = force_out or self.out_dir or str(Path(f).parent / "klangschmiede")
 
             def progress(msg, frac, i=i, name=name):
                 self._ui(self.progress.set_fraction, (i + frac) / total)

@@ -12,6 +12,8 @@ Mastering für Suno-Songs unter Linux Mint, wie Mixea bei DistroKid, nur lokal u
    - matschige Mitten um 300 Hz absenken
    - Bass unter 120 Hz in Mono
    - dünnen Bass um 90 Hz anheben
+   - Gesang hervorheben (sanft um 3 kHz)
+   - **Glanz**: Viele Suno-MP3s haben über 16 kHz nichts mehr. Ein Exciter ergänzt dort Obertöne. Die automatische Einstellung erkennt abgeschnittene Höhen selbst.
    - Stille am Anfang und Ende entfernen, optional am Ende ausblenden (Sekunden einstellbar)
 2. **Kompression** (stufenlos) und **Stereobreite**
 3. **Lautheit nach EBU R128** in zwei Durchgängen und **True-Peak-Limiter**
@@ -44,12 +46,17 @@ sudo apt install ./mint-klangschmiede_*_all.deb
 
 Danach steht „Klangschmiede“ im Menü. Songs können per Drag & Drop oder über „Öffnen mit“ hineingegeben werden.
 
+## Ordner überwachen
+
+Schalter „Ordner überwachen“ einschalten (Standard: Downloads). Jeder neue Song, der dort landet, wird automatisch gemastert und in den Unterordner `klangschmiede` gelegt. Schon vorhandene Dateien werden nicht angefasst. Mit „Jeden Song automatisch einstellen“ bekommt jeder Song seine eigene Empfehlung.
+
 ## Kommandozeile (Stapelbetrieb)
 
 ```sh
 mint-klangschmiede --cli *.mp3 --preset streaming --formate wav,mp3
 mint-klangschmiede --cli song.m4a --referenz vorbild.mp3
 mint-klangschmiede --cli *.mp3 --nur-analyse
+mint-klangschmiede --cli --ueberwachen ~/Downloads --auto
 ```
 
 ## Hinweis

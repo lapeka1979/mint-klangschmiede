@@ -37,6 +37,8 @@ class Settings:
     demud: bool = True             # matschige Mitten (um 300 Hz) absenken
     mono_bass: bool = True         # Bass unter 120 Hz in Mono
     bass_boost: bool = False       # dünnen Bass um 90 Hz anheben
+    presence: bool = False         # Gesang/Präsenz um 3 kHz leicht anheben
+    exciter: bool = False          # „Glanz“: Obertöne über 16 kHz ergänzen (abgeschnittene MP3-Höhen)
     trim_silence: bool = True      # Stille am Anfang/Ende entfernen
     fade_out: float = 0.0          # Ausblenden am Ende in Sekunden (0 = aus)
     width: float = 1.0             # Stereobreite (1.0 = unverändert)
@@ -202,6 +204,10 @@ def build_chain(s: Settings, bounds: tuple[float, float] | None = None) -> str:
         steps.append("equalizer=f=9500:t=q:w=1.2:g=-2")
     if s.bass_boost:
         steps.append("bass=g=2.5:f=90:t=q:w=0.7")
+    if s.presence:
+        steps.append("equalizer=f=3000:t=q:w=1.0:g=1.5")
+    if s.exciter:
+        steps.append("aexciter=amount=1.5:drive=6:freq=6000:ceil=20000:blend=0")
     if s.compression > 0:
         c = max(0.0, min(1.0, s.compression))
         ratio = 1.5 + 2.5 * c

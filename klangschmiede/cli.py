@@ -13,7 +13,10 @@ from .engine import PRESETS, EngineError, analyze, master_file
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="mint-klangschmiede --cli",
                                 description="Suno-Songs mastern (ohne Oberfläche).")
-    p.add_argument("dateien", nargs="+")
+    p.add_argument("dateien", nargs="*")
+    p.add_argument("--ueberwachen", metavar="ORDNER",
+                   help="Ordner überwachen und neue Songs automatisch mastern (Strg+C beendet)")
+    p.add_argument("--auto", action="store_true", help="Jeden Song automatisch einstellen")
     p.add_argument("--preset", default="Streaming (−14 LUFS)",
                    help="Preset-Name oder: streaming, laut, dynamisch")
     p.add_argument("--referenz", help="Referenzsong für den Klangabgleich")
@@ -30,6 +33,11 @@ def main(argv: list[str] | None = None) -> int:
     settings = replace(PRESETS[name], formats=tuple(f.strip() for f in a.formate.split(",") if f.strip()),
                        reference=a.referenz)
 
+    if a.ueberwachen:
+        return watch(a.ueberwachen, settings, a.auto)
+    if not a.dateien:
+        p.error("Keine Dateien angegeben.")
+
     ok = True
     for f in a.dateien:
         try:
@@ -37,10 +45,40 @@ def main(argv: list[str] | None = None) -> int:
             if a.nur_analyse:
                 continue
             out_dir = a.ziel or str(Path(f).resolve().parent / "klangschmiede")
-            outs = master_file(f, out_dir, settings, lambda m, _: print("  " + m))
+            outs = master_file(f, out_dir, auto_settings(f, settings) if a.auto else settings,
+                               lambda m, _: print("  " + m))
             for path in outs.values():
                 print(f"  → {path}  ({analyze(str(path)).text()})")
         except EngineError as e:
             ok = False
             print(f"{f}: {e}", file=sys.stderr)
     return 0 if ok else 1
+
+
+def auto_settings(path: str, settings):
+    from .advisor import recommend
+    adv = recommend(path)
+    for note in adv.notes:
+        print("  • " + note)
+    return replace(settings, **adv.changes)
+
+
+def watch(folder: str, settings, auto: bool) -> int:
+    import time
+
+    from .watcher import FolderWatcher
+    w = FolderWatcher(folder)
+    print(f"Überwache {folder} – neue Songs landen in {w.out_dir}. Strg+C beendet.")
+    try:
+        while True:
+            for f in w.poll():
+                print(f"Neuer Song: {f}")
+                try:
+                    s = auto_settings(f, settings) if auto else settings
+                    for path in master_file(f, w.out_dir, s).values():
+                        print(f"  → {path}")
+                except EngineError as e:
+                    print(f"  Fehler: {e}", file=sys.stderr)
+            time.sleep(3)
+    except KeyboardInterrupt:
+        return 0

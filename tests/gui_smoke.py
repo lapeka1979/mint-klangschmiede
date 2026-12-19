@@ -47,6 +47,21 @@ def start():
         print("Abbrechen fehlt im Protokoll")
         app.quit()
         return False
+    # Ordner überwachen: neue Datei wird erkannt und landet in der Warteschlange/Bearbeitung
+    import shutil, tempfile, time
+    wdir = tempfile.mkdtemp()
+    win.watch_folder = wdir
+    win.watch_switch.set_active(True)
+    shutil.copy(song, os.path.join(wdir, "neu.mp3"))
+    win.watcher.settle = 0
+    win.watcher.poll()
+    time.sleep(0.1)
+    found = win.watcher.poll()
+    win.watch_switch.set_active(False)
+    if found != [os.path.join(wdir, "neu.mp3")]:
+        print("Ordnerüberwachung hat neue Datei nicht erkannt")
+        app.quit()
+        return False
     win.on_build_preview(None)
     GLib.timeout_add(500, check, win, 0)
     return False

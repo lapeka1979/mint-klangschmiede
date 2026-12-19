@@ -155,6 +155,34 @@ class EngineTest(unittest.TestCase):
         finally:
             set_cancel_event(None)
 
+    def test_glanz_empfehlung(self):
+        from klangschmiede.advisor import recommend
+        cut = self._noise("abgeschnitten", "lowpass=f=15500:poles=2,lowpass=f=15500:poles=2,lowpass=f=16000")
+        self.assertTrue(recommend(cut).changes["exciter"])
+        full = self.dir / "voll.flac"  # MP3 würde selbst die Höhen abschneiden
+        subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi", "-i",
+                        "anoisesrc=d=10:c=pink:a=0.2", "-ac", "2", str(full)], check=True)
+        self.assertFalse(recommend(str(full)).changes["exciter"])
+        s = replace(PRESETS["Streaming (−14 LUFS)"], exciter=True, presence=True, formats=("wav",))
+        out = master_file(cut, str(self.dir / "glanz"), s)["wav"]
+        self.assertTrue(out.exists())
+
+    def test_ordner_ueberwachen(self):
+        import shutil
+        import time
+        from klangschmiede.watcher import FolderWatcher
+        folder = self.dir / "downloads"
+        folder.mkdir()
+        shutil.copy(self.song, folder / "alt.mp3")
+        w = FolderWatcher(str(folder), settle_seconds=0)
+        self.assertEqual(w.poll(), [])                       # alte Datei wird ignoriert
+        shutil.copy(self.song, folder / "neu.mp3")
+        (folder / "neu_klangschmiede.mp3").write_bytes(b"x")  # eigene Ausgabe ignorieren
+        self.assertEqual(w.poll(), [])                       # erst Größe merken
+        time.sleep(0.1)
+        self.assertEqual(w.poll(), [str(folder / "neu.mp3")])
+        self.assertEqual(w.poll(), [])                       # nur einmal melden
+
 
 if __name__ == "__main__":
     unittest.main()

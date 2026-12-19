@@ -73,6 +73,16 @@ def recommend(path: str) -> Advice:
         adv.notes.append("Klang insgesamt sehr hell – Höhen werden leicht gezähmt.")
     else:
         adv.notes.append("Höhen sind unauffällig.")
+    # Abgeschnittene Höhen (typisch für MP3/M4A aus Suno): kaum Energie über 16,5 kHz
+    hi = (f >= 16500) & (f <= 19500)
+    ref = (f >= 10000) & (f <= 14000)
+    cutoff = float(db[hi].mean() - db[ref].mean())
+    adv.bands["cutoff"] = cutoff
+    adv.changes["exciter"] = bool(cutoff < -25)
+    if cutoff < -25:
+        adv.notes.append("Höhen über 16 kHz fehlen (typisch für komprimierte Suno-Dateien) – "
+                         "„Glanz“ ergänzt Obertöne.")
+
     adv.changes["bass_boost"] = bool(bass < -4)
     if bass < -4:
         adv.notes.append("Bass ist eher dünn – wird um 90 Hz leicht angehoben.")
