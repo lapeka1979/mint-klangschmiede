@@ -48,6 +48,9 @@ class Settings:
     stems: bool = False
     vocal_gain: float = 0.0        # Gesang lauter/leiser in dB (−3 … +3)
     punch: float = 0.5             # Drum-Punch 0..1
+    vocal_clean: float = 0.5       # Gesang säubern (Rauschen/Artefakte) 0..1
+    instrumental: bool = False     # zusätzlich gemasterte Instrumental-Version
+    export_stems: bool = False     # rohe Spuren zusätzlich als WAV speichern
     trim_silence: bool = True      # Stille am Anfang/Ende entfernen
     fade_out: float = 0.0          # Ausblenden am Ende in Sekunden (0 = aus)
     width: float = 1.0             # Stereobreite (1.0 = unverändert)
@@ -313,8 +316,9 @@ def _filters(*parts: str | None) -> list[str]:
     return ["-af", chain] if chain else []
 
 
-def output_paths(src: str, out_dir: str, formats: tuple[str, ...]) -> dict[str, Path]:
-    stem = Path(src).stem + "_klangschmiede"
+def output_paths(src: str, out_dir: str, formats: tuple[str, ...],
+                 name: str | None = None) -> dict[str, Path]:
+    stem = (name or Path(src).stem) + "_klangschmiede"
     return {fmt: Path(out_dir) / (stem + FORMAT_ARGS[fmt][0]) for fmt in formats}
 
 
@@ -368,7 +372,8 @@ def render_preview(
         def sub(msg, frac):
             say(msg, 0.1 + 0.75 * frac)
 
-        outs = master_file(clip, folder, replace(settings, formats=("wav",)), sub)
+        outs = master_file(clip, folder, replace(settings, formats=("wav",), instrumental=False,
+                                                 export_stems=False), sub)
         master = outs["wav"]
         after = analyze(str(master))
         before = analyze(clip)
@@ -400,8 +405,14 @@ def master_file(
     out_dir: str,
     settings: Settings,
     progress: Callable[[str, float], None] | None = None,
+    out_stem: str | None = None,
+    meta_src: str | None = None,
 ) -> dict[str, Path]:
-    """Mastert eine Datei und gibt die erzeugten Ausgabedateien zurück."""
+    """Mastert eine Datei und gibt die erzeugten Ausgabedateien zurück.
+
+    out_stem: Dateiname ohne Endung (Standard: Name der Quelle); meta_src: Datei,
+    aus der Titel/Interpret übernommen werden (Standard: src).
+    """
     say = progress or (lambda msg, frac: None)
     ff = ffmpeg_bin()
     os.makedirs(out_dir, exist_ok=True)
@@ -413,9 +424,14 @@ def master_file(
             from . import stems as stem_mod
             outer = say
             stem_files = stem_mod.separate(work_input, tmpdir, lambda m, f: outer(m, 0.02 + 0.43 * f))
+            if s.export_stems:
+                outer("Spuren werden gespeichert …", 0.45)
+                stem_mod.export_stems(stem_files, Path(out_dir) / f"{out_stem or Path(src).stem}_spuren")
             outer("Spuren werden einzeln bearbeitet und neu gemischt …", 0.46)
             work_input = os.path.join(tmpdir, "remix.wav")
-            stem_mod.remix(stem_files, work_input, s.vocal_gain, s.punch)
+            instrumental_src = os.path.join(tmpdir, "instrumental.wav") if s.instrumental else None
+            stem_mod.remix(stem_files, work_input, s.vocal_gain, s.punch, s.vocal_clean,
+                           instrumental_src)
             for f in stem_files.values():
                 f.unlink(missing_ok=True)
             say = lambda m, f: outer(m, 0.5 + 0.5 * f)  # noqa: E731  restliche Schritte
@@ -472,13 +488,19 @@ def master_file(
             d = min(s.fade_out, length / 2)
             fade = f"afade=t=out:st={length - d:.3f}:d={d:.3f}:curve=qsin"
 
-        outputs = output_paths(src, out_dir, s.formats)
+        outputs = output_paths(src, out_dir, s.formats, out_stem)
         for i, (fmt, dest) in enumerate(outputs.items()):
             say(f"Export {fmt.upper()} …", 0.85 + 0.15 * i / max(1, len(outputs)))
             # Titel/Interpret usw. aus der Originaldatei übernehmen, Cover weglassen
-            _run([ff, "-hide_banner", "-nostats", "-y", "-i", master_wav, "-i", src,
+            _run([ff, "-hide_banner", "-nostats", "-y", "-i", master_wav, "-i", meta_src or src,
                   "-map", "0:a", "-map_metadata", "1", *_filters(fade, FORMAT_FILTER.get(fmt)),
                   *FORMAT_ARGS[fmt][1], str(dest)])
+        if s.stems and s.instrumental:
+            say("Instrumental-Version wird gemastert …", 0.95)
+            inst = master_file(instrumental_src, out_dir,
+                               replace(s, stems=False, instrumental=False, export_stems=False),
+                               None, (out_stem or Path(src).stem) + "_instrumental", meta_src or src)
+            outputs.update({f"{k}_instrumental": v for k, v in inst.items()})
         say("Fertig", 1.0)
         return outputs
     finally:

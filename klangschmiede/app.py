@@ -184,6 +184,19 @@ class Window(Gtk.ApplicationWindow):
         grid3.attach(self.vocal_gain, 1, 0, 1, 1)
         grid3.attach(Gtk.Label(label="Drum-Punch:", xalign=0), 0, 1, 1, 1)
         grid3.attach(self.punch, 1, 1, 1, 1)
+        self.vocal_clean = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, 100, 5)
+        self.vocal_clean.set_value(50)
+        self.vocal_clean.set_tooltip_text("Mindert leises Rauschen und digitales Flirren nur in der Stimme")
+        grid3.attach(Gtk.Label(label="Gesang säubern:", xalign=0), 0, 2, 1, 1)
+        grid3.attach(self.vocal_clean, 1, 2, 1, 1)
+        extras = Gtk.Box(spacing=12)
+        self.cb_instrumental = Gtk.CheckButton(label="Instrumental-Version zusätzlich")
+        self.cb_instrumental.set_tooltip_text("Gemasterte Fassung ohne Gesang, z. B. als Hintergrundmusik")
+        self.cb_export_stems = Gtk.CheckButton(label="Spuren als WAV speichern")
+        self.cb_export_stems.set_tooltip_text("Gesang, Drums, Bass und Rest einzeln – Ordner „<Song>_spuren“")
+        extras.append(self.cb_instrumental)
+        extras.append(self.cb_export_stems)
+        grid3.attach(extras, 0, 3, 2, 1)
         self.stems_controls = grid3
         grid3.set_sensitive(False)
         root.append(grid3)
@@ -311,7 +324,7 @@ class Window(Gtk.ApplicationWindow):
         self.vocal_gain.set_digits(1)
         self.vocal_gain.set_format_value_func(lambda _s, v: f"{v:+.1f} dB")
         for scale, fmt in ((self.compression, "{:.0f} %"), (self.width, "{:.0f} %"),
-                           (self.punch, "{:.0f} %"),
+                           (self.punch, "{:.0f} %"), (self.vocal_clean, "{:.0f} %"),
                            (self.saturation, "{:.0f} %"),
                            (self.strength, "{:.0f} %"), (self.pv_pos, "{:.0f} %")):
             scale.set_draw_value(True)
@@ -391,6 +404,9 @@ class Window(Gtk.ApplicationWindow):
             stems=self.cb_stems.get_active() and self.stems_ready,
             vocal_gain=self.vocal_gain.get_value(),
             punch=self.punch.get_value() / 100,
+            vocal_clean=self.vocal_clean.get_value() / 100,
+            instrumental=self.cb_instrumental.get_active(),
+            export_stems=self.cb_export_stems.get_active(),
             trim_silence=self.cb_trim.get_active(),
             fade_out=self.fade.get_value(),
             compression=self.compression.get_value() / 100,
@@ -793,6 +809,8 @@ class Window(Gtk.ApplicationWindow):
             "dyneq": self.cb_dyneq, "multiband": self.cb_multiband, "air": self.cb_air,
             "saturation": self.saturation,
             "stems": self.cb_stems, "vocal_gain": self.vocal_gain, "punch": self.punch,
+            "vocal_clean": self.vocal_clean, "instrumental": self.cb_instrumental,
+            "export_stems": self.cb_export_stems,
             "strength": self.strength, "pv_pos": self.pv_pos,
         }
 
@@ -918,6 +936,10 @@ class Window(Gtk.ApplicationWindow):
                 after = analyze(str(first))
                 self._ui(self.write, f"✔ {name}\n   vorher:  {before.text()}\n   nachher: {after.text()}"
                                      f"\n   → {first.parent}")
+                extra = [x for x, ok in (("Instrumental-Version", any(k.endswith("_instrumental") for k in outs)),
+                                         ("Spuren", song_settings.stems and song_settings.export_stems)) if ok]
+                if extra:
+                    self._ui(self.write, "   + " + " und ".join(extra))
                 self._ui(self.set_status, f, f"✔ {before.lufs:.1f} → {after.lufs:.1f} LUFS")
                 self.last_out_dir = str(first.parent)
                 self._ui(self.open_result.set_sensitive, True)

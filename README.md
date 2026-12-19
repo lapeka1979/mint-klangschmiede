@@ -64,7 +64,10 @@ Ist „Stem-Trennung“ an, wird jeder Song per KI in **Gesang, Drums, Bass und 
 - **Gesang**: dynamischer De-Esser und Schärfe-Zähmung nur auf der Stimme, leichte Präsenz, sanfte Kompression, Lautstärke −3 … +3 dB einstellbar
 - **Drums**: Kompressor mit langsamem Attack, der die Anschläge durchlässt (Regler „Drum-Punch“)
 - **Bass**: Mono und verdichtet
-- **Rest**: Mitten leicht entschlackt
+- **Rest**: Mitten leicht entschlackt, etwas breiter. Der Gesang bleibt in der Mitte.
+- **Gesang säubern**: sanfte, adaptive Rauschminderung nur auf der Stimme gegen das „digitale Flirren“ mancher Suno-Stimmen
+
+Optional zusätzlich: eine **gemasterte Instrumental-Version** (`<Song>_instrumental_klangschmiede.*`) und die **rohen Spuren** als WAV 24 Bit (Ordner `<Song>_spuren`).
 
 Danach wird neu gemischt und die normale Mastering-Kette läuft über den neuen Mix. Dauer: etwa 1–2 Minuten pro Song (CPU).
 
@@ -79,6 +82,8 @@ mint-klangschmiede --cli *.mp3 --preset streaming --formate wav,mp3
 mint-klangschmiede --cli song.m4a --referenz vorbild.mp3
 mint-klangschmiede --cli *.mp3 --nur-analyse
 mint-klangschmiede --cli --ueberwachen ~/Downloads --auto
+mint-klangschmiede --cli --profi-installieren
+mint-klangschmiede --cli song.mp3 --profi --instrumental --spuren
 ```
 
 ## Hinweis

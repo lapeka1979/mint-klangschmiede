@@ -144,10 +144,17 @@ def separate(src: str, workdir: str, progress: Progress | None = None) -> dict[s
     return result
 
 
-def stem_chain(vocal_gain_db: float = 0.0, punch: float = 0.5) -> str:
-    """ffmpeg-Graph: 4 Eingänge (Gesang, Drums, Bass, Rest) → bearbeitet → [mix]."""
+def stem_chain(vocal_gain_db: float = 0.0, punch: float = 0.5, clean: float = 0.5,
+               with_vocals: bool = True) -> str:
+    """ffmpeg-Graph: 4 Eingänge (Gesang, Drums, Bass, Rest) → bearbeitet → [mix].
+
+    Ohne Gesang (Instrumental) wird Eingang 0 ignoriert.
+    """
     p = max(0.0, min(1.0, punch))
-    vocals = (f"[0:a]highpass=f=80:poles=2,deesser=i=0.4:m=0.5:f=0.5:s=o,"
+    c = max(0.0, min(1.0, clean))
+    # Leises Rauschen/„digitales Flirren“ nur in der Stimme mindern (adaptiv, sanft)
+    denoise = f"afftdn=nr={6 + 14 * c:.1f}:nf=-50:tn=1:gs=3," if c > 0.01 else ""
+    vocals = (f"[0:a]highpass=f=80:poles=2,{denoise}deesser=i=0.4:m=0.5:f=0.5:s=o,"
               f"equalizer=f=3000:t=q:w=1:g=1,"
               f"acompressor=threshold=-20dB:ratio=2.5:attack=5:release=80:knee=4,"
               f"volume={vocal_gain_db:.1f}dB[v]")
@@ -157,12 +164,30 @@ def stem_chain(vocal_gain_db: float = 0.0, punch: float = 0.5) -> str:
              f"attack={10 + 30 * p:.0f}:release=120:knee=4[d]")
     bass = ("[2:a]highpass=f=30:poles=2,pan=stereo|c0=0.5*c0+0.5*c1|c1=0.5*c0+0.5*c1,"
             "acompressor=threshold=-20dB:ratio=3:attack=20:release=150:knee=6[b]")
-    other = "[3:a]highpass=f=50:poles=2,equalizer=f=300:t=q:w=1:g=-1.5[o]"
-    return ";".join((vocals, drums, bass, other)) + ";[v][d][b][o]amix=inputs=4:normalize=0[mix]"
+    # Rest (Gitarren, Synths, Chöre) etwas breiter – der Gesang bleibt in der Mitte
+    other = "[3:a]highpass=f=50:poles=2,equalizer=f=300:t=q:w=1:g=-1.5,stereotools=slev=1.15[o]"
+    drums += ";[d]stereotools=slev=1.05[d2]"
+    if not with_vocals:
+        return (";".join((drums, bass, other)) + ";[0:a]anullsink;"
+                "[d2][b][o]amix=inputs=3:normalize=0[mix]")
+    return ";".join((vocals, drums, bass, other)) + ";[v][d2][b][o]amix=inputs=4:normalize=0[mix]"
+
+
+def export_stems(stems: dict[str, Path], folder: Path) -> list[Path]:
+    """Speichert die rohen Spuren als WAV 24 Bit (z. B. für einen eigenen Mix)."""
+    folder.mkdir(parents=True, exist_ok=True)
+    names = {"vocals": "Gesang", "drums": "Drums", "bass": "Bass", "other": "Rest"}
+    out = []
+    for key, path in stems.items():
+        dest = folder / f"{names.get(key, key)}.wav"
+        _run([ffmpeg_bin(), "-hide_banner", "-nostats", "-y", "-i", str(path), "-c:a", "pcm_s24le",
+              str(dest)])
+        out.append(dest)
+    return out
 
 
 def remix(stems: dict[str, Path], out_wav: str, vocal_gain_db: float = 0.0,
-          punch: float = 0.5) -> None:
+          punch: float = 0.5, clean: float = 0.5, instrumental_wav: str | None = None) -> None:
     """Bearbeitet die Spuren einzeln (Gesang zusätzlich mit dyn. De-Esser) und mischt neu."""
     from . import dynamics, match
     sr = 44100
@@ -174,5 +199,8 @@ def remix(stems: dict[str, Path], out_wav: str, vocal_gain_db: float = 0.0,
     args = [ffmpeg_bin(), "-hide_banner", "-nostats", "-y", "-i", vox_path]
     for name in ("drums", "bass", "other"):
         args += ["-i", str(stems[name])]
-    _run(args + ["-filter_complex", stem_chain(vocal_gain_db, punch), "-map", "[mix]",
+    _run(args + ["-filter_complex", stem_chain(vocal_gain_db, punch, clean), "-map", "[mix]",
                  "-c:a", "pcm_f32le", out_wav])
+    if instrumental_wav:
+        _run(args + ["-filter_complex", stem_chain(vocal_gain_db, punch, clean, with_vocals=False),
+                     "-map", "[mix]", "-c:a", "pcm_f32le", instrumental_wav])

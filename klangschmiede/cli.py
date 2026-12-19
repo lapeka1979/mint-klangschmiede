@@ -17,6 +17,10 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--ueberwachen", metavar="ORDNER",
                    help="Ordner überwachen und neue Songs automatisch mastern (Strg+C beendet)")
     p.add_argument("--auto", action="store_true", help="Jeden Song automatisch einstellen")
+    p.add_argument("--profi", action="store_true", help="Profi-Modus: Stem-Trennung (Demucs nötig)")
+    p.add_argument("--instrumental", action="store_true", help="Zusätzlich Instrumental-Version (mit --profi)")
+    p.add_argument("--spuren", action="store_true", help="Spuren als WAV speichern (mit --profi)")
+    p.add_argument("--profi-installieren", action="store_true", help="Demucs für den Profi-Modus installieren")
     p.add_argument("--preset", default="Streaming (−14 LUFS)",
                    help="Preset-Name oder: streaming, laut, dynamisch")
     p.add_argument("--referenz", help="Referenzsong für den Klangabgleich")
@@ -24,6 +28,14 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--formate", default="wav,mp3", help="wav,flac,mp3")
     p.add_argument("--nur-analyse", action="store_true")
     a = p.parse_args(argv)
+    if a.profi_installieren:
+        from .stems import install
+        try:
+            install(lambda m, _: print(m), print)
+            return 0
+        except EngineError as e:
+            print(e, file=sys.stderr)
+            return 1
 
     short = {"streaming": 0, "laut": 1, "dynamisch": 2}
     names = list(PRESETS)
@@ -31,7 +43,8 @@ def main(argv: list[str] | None = None) -> int:
     if name not in PRESETS:
         p.error(f"Unbekanntes Preset: {a.preset}")
     settings = replace(PRESETS[name], formats=tuple(f.strip() for f in a.formate.split(",") if f.strip()),
-                       reference=a.referenz)
+                       reference=a.referenz, stems=a.profi, instrumental=a.instrumental,
+                       export_stems=a.spuren)
 
     if a.ueberwachen:
         return watch(a.ueberwachen, settings, a.auto)

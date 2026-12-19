@@ -24,8 +24,11 @@ class DemucsTest(unittest.TestCase):
                             "aevalsrc='0.3*sin(2*PI*110*t)+0.2*sin(2*PI*440*t)*gt(sin(2*PI*2*t),0)':d=12",
                             "-ac", "2", str(song)], check=True)
             seen = []
-            s = replace(PRESETS["Streaming (−14 LUFS)"], stems=True, vocal_gain=1.0, formats=("wav",))
+            s = replace(PRESETS["Streaming (−14 LUFS)"], stems=True, vocal_gain=1.0, formats=("wav",),
+                        instrumental=True, export_stems=True)
             out = master_file(str(song), str(Path(d) / "out"), s, lambda m, f: seen.append((m, f)))
+            self.assertTrue(out["wav_instrumental"].name.endswith("song_instrumental_klangschmiede.wav"))
+            self.assertEqual(len(list((Path(d) / "out" / "song_spuren").glob("*.wav"))), 4)
             r = analyze(str(out["wav"]))
             self.assertAlmostEqual(r.lufs, -14, delta=1.0)
             self.assertTrue(any("Stem-Trennung" in m for m, _ in seen))

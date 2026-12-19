@@ -238,10 +238,21 @@ class EngineTest(unittest.TestCase):
             parts[name] = self.dir / f"stem_{name}.wav"
             subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi", "-i", flt,
                             "-ac", "2", "-ar", "44100", str(parts[name])], check=True)
-        out = self.dir / "remix.wav"
-        stems.remix(parts, str(out), vocal_gain_db=2.0)
+        out, inst = self.dir / "remix.wav", self.dir / "instrumental.wav"
+        stems.remix(parts, str(out), vocal_gain_db=2.0, clean=0.7, instrumental_wav=str(inst))
         from klangschmiede.engine import duration
+        from klangschmiede.match import decode
+        import numpy as np
+        from scipy import signal
         self.assertAlmostEqual(duration(str(out)), 6, delta=0.2)
+        self.assertAlmostEqual(duration(str(inst)), 6, delta=0.2)
+
+        def at_440(p):  # Pegel des „Gesangs“ (440-Hz-Ton)
+            f, psd = signal.welch(decode(str(p), 44100).mean(axis=1), 44100, nperseg=8192)
+            return 10 * np.log10(psd[(f > 430) & (f < 450)].mean())
+        self.assertGreater(at_440(out) - at_440(inst), 30)  # Instrumental ohne Gesang
+        saved = stems.export_stems(parts, self.dir / "spuren")
+        self.assertEqual(sorted(p.name for p in saved), ["Bass.wav", "Drums.wav", "Gesang.wav", "Rest.wav"])
 
 
 if __name__ == "__main__":
