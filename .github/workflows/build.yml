@@ -20,7 +20,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends ffmpeg python3-numpy python3-scipy \
-            python3-gi gir1.2-gtk-4.0 libgtk-4-media-gstreamer xvfb
+            python3-gi gir1.2-gtk-4.0 libgtk-4-media-gstreamer gstreamer1.0-plugins-base gstreamer1.0-plugins-good xvfb
 
       - name: Tests (Mastering-Kern)
         run: /usr/bin/python3 -m unittest discover -s tests -v
