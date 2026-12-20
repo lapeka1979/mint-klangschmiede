@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import hashlib
 import re
 import shutil
 import tempfile
@@ -10,7 +11,7 @@ from pathlib import Path
 from typing import Callable
 
 from .engine import (Analysis, Settings, Cancelled, EngineError, FORMAT_ARGS, analyze, duration,
-                     ffmpeg_bin, master_file, _run)
+                     ffmpeg_bin, master_file, _run, _cancelled)
 
 from .quality import QualityReport, compare_signatures, signature
 
@@ -37,6 +38,9 @@ class Comparison:
     source_identity: tuple[int, int, int, int] | None = None
     render_settings: dict[str, Settings] = field(default_factory=dict)
     offsets: dict[str, float] = field(default_factory=dict)
+    source_seconds: float | None = None
+    export_seconds: dict[str, float] = field(default_factory=dict)
+    export_identities: dict[str, tuple[int,int,int,int]] = field(default_factory=dict)
 
     @property
     def original(self) -> Path:
@@ -100,7 +104,7 @@ def render_comparison(src: str, variants: dict[str, Settings], start_fraction: f
     root = Path(folder)
     try:
         identity = source_identity(src)
-        exports, offsets = {}, {}
+        exports, offsets, lengths, identities = {}, {}, {}, {}
         if reuse is not None and (reuse.source != src or reuse.source_identity != identity
                                   or reuse.format != fmt or any(
                                       name not in variants or reuse.render_settings.get(name) != variants[name]
@@ -117,6 +121,8 @@ def render_comparison(src: str, variants: dict[str, Settings], start_fraction: f
                 say(f"{label}: {msg}", 0.72 * (index + frac) / len(variants))
             if reuse is not None and name in reuse.exports:
                 old_path = reuse.exports[name]
+                if name in reuse.export_identities and source_identity(old_path) != reuse.export_identities[name]:
+                    raise EngineError("Vorhandener Export wurde nach der Prüfung verändert.")
                 dest.mkdir(parents=True, exist_ok=True)
                 path = dest / old_path.name
                 # Keine neue Kodierung: vorhandenen vollständigen Export übernehmen.
@@ -134,7 +140,9 @@ def render_comparison(src: str, variants: dict[str, Settings], start_fraction: f
             exports[name] = path
             offsets[name] = offset
             lo = max(lo, offset)
-            hi = min(hi, offset + duration(str(path)))
+            identities[name] = source_identity(path)
+            lengths[name] = duration(str(path))
+            hi = min(hi, offset + lengths[name])
             full[name] = (reuse.full_analyses[name] if reuse is not None and name in reuse.exports
                           else analyze(str(path)))
         available = hi - lo
@@ -215,19 +223,45 @@ def render_comparison(src: str, variants: dict[str, Settings], start_fraction: f
                     clips[name] = adjusted
         if identity != source_identity(src):
             raise EngineError("Quelldatei wurde während des Vergleichs verändert.")
+        if any(source_identity(path) != identities[name] for name,path in exports.items()):
+            raise EngineError("Export wurde während der Messung verändert.")
         say("Vergleich bereit", 1.0)
         return Comparison(src, clips, exports, analyses, full, gains, matched,
-                          fmt, start, length, folder, reports, report_errors, full_reports, full_errors, identity, dict(variants), offsets)
+                          fmt, start, length, folder, reports, report_errors, full_reports, full_errors, identity, dict(variants), offsets, original_duration, lengths, identities)
     except BaseException:
         shutil.rmtree(folder, ignore_errors=True)
         raise
 
 
-def save_variant(comparison: Comparison, name: str, out_dir: str) -> Path:
+def file_digest(path, destination=None) -> str:
+    """Hash the exact bytes; optionally copy to an unpublished temporary file."""
+    digest = hashlib.sha256()
+    with open(path,"rb") as stream:
+        while True:
+            if _cancelled():
+                raise Cancelled("Speichern/Dateiprüfung abgebrochen.")
+            chunk = stream.read(1024*1024)
+            if not chunk:
+                break
+            digest.update(chunk)
+            if destination is not None:
+                destination.write(chunk)
+    return digest.hexdigest()
+
+
+class IntegrityError(EngineError):
+    """The checked source or export no longer matches the verified bytes."""
+
+
+def save_variant(comparison: Comparison, name: str, out_dir: str, *,
+                 expected_digest: str | None = None, expected_source_digest: str | None = None) -> Path:
     """Kopiert exakt den vollständigen gehörten Export, ohne vorhandene Dateien zu ersetzen."""
     if name not in comparison.exports:
         raise EngineError("Keine Mastering-Variante ausgewählt.")
     src = comparison.exports[name]
+    if expected_digest is not None:
+        if expected_source_digest is None or source_identity(comparison.source) != comparison.source_identity or file_digest(comparison.source) != expected_source_digest:
+            raise IntegrityError("Original wurde verändert. Bitte erneut prüfen.")
     folder = Path(out_dir) / "vergleich"
     folder.mkdir(parents=True, exist_ok=True)
     label = re.sub(r"[^\w.-]+", "_", name).strip("._") or "Variante"
@@ -236,12 +270,27 @@ def save_variant(comparison: Comparison, name: str, out_dir: str) -> Path:
     os.close(fd)
     partial = Path(temp)
     try:
-        shutil.copy2(src, partial)
+        if expected_digest is None:
+            shutil.copy2(src, partial)
+        else:
+            with partial.open("wb") as stream:
+                actual = file_digest(src,stream)
+            if actual != expected_digest:
+                raise IntegrityError("Geprüfter Master wurde verändert. Kein Export gespeichert.")
+            shutil.copystat(src,partial)
+            if file_digest(partial) != expected_digest:
+                raise IntegrityError("Zieldatei stimmt nicht mit geprüftem Master überein.")
+            if source_identity(comparison.source) != comparison.source_identity:
+                raise IntegrityError("Original wurde während des Speicherns verändert.")
+            if _cancelled():
+                raise Cancelled("Speichern abgebrochen.")
         # Hardlink aus derselben Zielpartition: atomar und niemals überschreiben.
         for n in range(1, 10000):
             suffix = "" if n == 1 else f"_{n}"
             dest = folder / f"{base}{suffix}{src.suffix}"
             try:
+                if expected_digest is not None and _cancelled():
+                    raise Cancelled("Speichern abgebrochen.")
                 os.link(partial, dest)
                 return dest
             except FileExistsError:

@@ -1,5 +1,12 @@
 # Änderungsprotokoll
 
+## 4.0.0 – Abschlusskontrolle der Automatik
+
+- Gesamtsong-Bericht wird vor dem Speichern erneut ausgewertet: vollständiger Zeitbereich, Pegel, Dynamik, Frequenzanteile und Stereo. Fehlende Messungen und Auffälligkeiten sperren den Vorschlag.
+- Original und Master werden per SHA-256 der Prüfung zugeordnet; auch die temporäre Zieldatei wird vor dem atomaren Veröffentlichen verifiziert.
+- Keine erneute Klangbearbeitung oder Dekodierung unveränderter Dateien. Einzel- und Stapelspeichern laufen im Hintergrund und sind abbrechbar.
+- Experten- und CLI-Vergleich bleiben bewusst unverändert.
+
 ## 3.9.0 – Einzelne Klangstellen in der Automatik
 
 - Jede bestätigte Korrekturgruppe kann separat, anonym und lautheitsangepasst angehört werden, auch außerhalb der normalen Hörprobe.

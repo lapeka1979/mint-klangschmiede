@@ -673,3 +673,23 @@ Die Automatik überträgt Abschnittsurteile nur auf technisch bestätigte Pläne
 mit demselben exakten EQ-Profil in jeder unabhängigen Korrekturgruppe.
 Ohne messbaren Klangcharakter bleibt die Bewertung auf die Sitzung beschränkt.
 Für die Hörprüfung wird nur die zusätzliche Formatreferenz temporär behalten.
+
+
+## Version 4.0 – Abschlusskontrolle vor dem Speichern
+
+Bei der Automatik ist der vollständige Klangbericht jetzt Voraussetzung für
+den Export. Die Software kontrolliert, dass Original und Master über die
+gesamte Zeitachse (bis 60 ms Toleranz für Codec-/Container-Rundung) verglichen
+wurden, die Pegel plausibel sind und keine Erhaltungswarnungen vorliegen.
+Ein absichtlich konstanter Pegelabschlag zum Spitzenpegelschutz ist erlaubt;
+eine unerwartete Lautheitsänderung über 0,5 LU außerhalb dieses Spielraums
+führt zur Sperre. Messwerte sind keine Garantie für subjektiven Klang.
+
+Original und Master erhalten bei der Abschlusskontrolle eine lokale
+SHA-256-Prüfsumme. Beim Speichern werden die Originaldatei, die kopierten
+Masterbytes und die temporäre Zieldatei verifiziert, bevor die Zieldatei
+atomar und ohne Überschreiben veröffentlicht wird. Fehlende Messung,
+veränderte Datei oder fehlerhafte Kopie sperren den Vorschlag; andere
+Stapelpositionen bleiben unabhängig. Kein automatischer Export. Es wird
+kein weiterer Filter und keine weitere Audioanalyse gestartet.
+Der manuelle Experten- und CLI-Vergleich bleibt davon unberührt.

@@ -8,7 +8,8 @@ import tempfile
 import math
 import time
 
-from .comparison import Comparison, ORIGINAL, save_variant, source_identity
+from .comparison import Comparison, ORIGINAL, save_variant, source_identity, file_digest, IntegrityError
+from .finalcheck import FinalCheck, check_full
 from .easy import render_easy
 from .personal import ListeningVote
 from .adaptive import BASELINE
@@ -51,6 +52,13 @@ class BatchItem:
     review_sections: tuple[Section, ...] = ()
     review_character: str | None = None
     section_ratings: dict[Section, str] = field(default_factory=dict)
+    final_check: FinalCheck | None = None
+    master_digest: str | None = None
+    source_digest: str | None = None
+
+    @property
+    def can_decline(self):
+        return self.status in ("suggested","blocked") and self.comparison is not None
 
     def prepare_section(self, section, shuffle=None):
         if not self.comparison or section not in self.review_sections:
@@ -70,13 +78,15 @@ class BatchItem:
 
     @property
     def can_save(self):
-        return self.status == "suggested" and self.comparison is not None and self.suggestion is not None
+        return (self.status == "suggested" and self.comparison is not None and self.suggestion is not None
+                and self.final_check is not None and self.final_check.passed
+                and bool(self.master_digest and self.source_digest))
 
     @property
     def label(self):
         status = {"waiting":"Nicht geprüft", "suggested":"Vorschlag", "original":"Original behalten",
-                  "error":"Fehler", "saved":"Gespeichert", "declined":"Original gewählt"}[self.status]
-        if self.save_error:
+                  "error":"Fehler", "saved":"Gespeichert", "declined":"Original gewählt", "blocked":"Abschlusskontrolle: gesperrt"}[self.status]
+        if self.save_error and self.status != "blocked":
             status = "Speicherfehler – erneut versuchen"
         return f"{Path(self.source).name} · {status}"
 
@@ -87,10 +97,11 @@ class BatchItem:
         self.review_sections = ()
 
     def decline(self):
-        if self.can_save:
+        if self.can_decline:
             self.cleanup()
             self.status = "declined"
             self.message = "Original gewählt. Kein Master gespeichert."
+            self.final_check = None
             self.save_error = ""
 
     def save(self,out_dir=None):
@@ -98,12 +109,26 @@ class BatchItem:
             raise EngineError("Kein noch nicht gespeicherter Vorschlag.")
         try:
             if source_identity(self.source)!=self.comparison.source_identity:
-                raise EngineError("Quelldatei verändert. Bitte erneut prüfen.")
+                raise IntegrityError("Quelldatei verändert. Bitte erneut prüfen.")
+            verdict = check_full(self.comparison,self.suggestion)
+            if not verdict.passed:
+                self.final_check = verdict
+                raise IntegrityError(verdict.text())
             target = out_dir or str(Path(self.source).parent/"klangschmiede")
-            self.saved_path = save_variant(self.comparison,self.suggestion,target)
+            self.saved_path = save_variant(self.comparison,self.suggestion,target,expected_digest=self.master_digest,
+                                           expected_source_digest=self.source_digest)
             self.status = "saved"
             self.save_error = ""
             return self.saved_path
+        except Cancelled:
+            raise
+        except IntegrityError as exc:
+            self.status = "blocked"
+            self.listening_vote = None
+            self.review_sections = ()
+            self.final_check = FinalCheck((str(exc),)) if self.final_check.passed else self.final_check
+            self.save_error = str(exc)
+            raise
         except (EngineError,OSError) as exc:
             self.save_error = str(exc)
             raise
@@ -120,10 +145,10 @@ class BatchResult:
 
     def summary(self):
         counts = {status:sum(i.status==status for i in self.items) for status in
-                  ("suggested","original","declined","saved","error","waiting")}
+                  ("suggested","original","declined","saved","error","waiting","blocked")}
         return (f"Songs: {len(self.items)} · Vorschläge: {counts['suggested']} · "
                 f"Originale: {counts['original']+counts['declined']} · Gespeichert: {counts['saved']} · "
-                f"Fehler: {counts['error']} · Nicht geprüft: {counts['waiting']}")
+                f"Gesperrt: {counts['blocked']} · Fehler: {counts['error']} · Nicht geprüft: {counts['waiting']}")
 
 
 def compact_result(result):
@@ -142,13 +167,30 @@ def compact_result(result):
             if not path.resolve().is_relative_to(root):
                 raise EngineError("Vergleichspfad liegt außerhalb des temporären Ordners.")
             return path
+        verdict = check_full(pv,name) if name else None
+        master_digest = source_digest = None
+        if verdict and verdict.passed:
+            master_path = owned(pv.exports[name])
+            expected = pv.export_identities.get(name)
+            if expected is None or source_identity(master_path) != expected or source_identity(pv.source) != pv.source_identity:
+                verdict = FinalCheck(("Original oder Master nicht mehr eindeutig der Messung zugeordnet.",))
+            else:
+                master_digest = file_digest(master_path)
+                source_digest = file_digest(pv.source)
+                if source_identity(master_path) != expected or source_identity(pv.source) != pv.source_identity:
+                    verdict = FinalCheck(("Datei während der Abschlusskontrolle verändert.",))
+                    master_digest = source_digest = None
+        if verdict and not verdict.passed:
+            # Keep the listening clips, not an unsafe master or training data.
+            review = ()
+            character = None
         clips, exports = {}, {}
         for i,k in enumerate(names):
             src = owned(pv.clips[k])
             dest = folder/f"clip-{i}{src.suffix}"
             shutil.move(str(src),dest)
             clips[k] = dest
-        if name:
+        if name and verdict.passed:
             src = owned(pv.exports[name])
             dest = folder/f"master{src.suffix}"
             # Comparisons normally have distinct clip and master paths; if
@@ -175,8 +217,9 @@ def compact_result(result):
                 shutil.copy2(alias,dest)
             exports[BASELINE] = dest
         compact = replace(pv,folder=str(folder),clips=clips,exports=exports)
-        return BatchItem(pv.source,"suggested" if name else "original",result.message,compact,name,result.ai_note,quality_note=getattr(result,"quality_note",""),
-                         listening_vote=getattr(result,"listening_vote",None),review_sections=review,review_character=character)
+        return BatchItem(pv.source,("suggested" if verdict.passed else "blocked") if name else "original",
+                         result.message,compact,name,result.ai_note,quality_note=getattr(result,"quality_note",""),
+                         listening_vote=getattr(result,"listening_vote",None) if verdict and verdict.passed else None,review_sections=review,review_character=character,final_check=verdict,master_digest=master_digest,source_digest=source_digest)
     except BaseException:
         shutil.rmtree(folder,ignore_errors=True)
         raise
@@ -227,7 +270,7 @@ def render_batch(sources,fmt="wav",use_ai=False,progress=None,preferences=None,l
                 item.status = "error"
                 item.message = f"Klangprüfung fehlgeschlagen: {exc}"
             report("fertig",1.)
-            if items[i].status in ("suggested","original"):
+            if items[i].status in ("suggested","original","blocked"):
                 completed_times.append(time.monotonic()-started)
         return batch
     except BaseException:
@@ -245,6 +288,8 @@ def save_suggestions(batch,out_dir=None,progress=None):
         say(f"Speichern {i+1}/{len(work)} · {Path(item.source).name}",i/len(work))
         try:
             item.save(out_dir)
+        except Cancelled:
+            break
         except (EngineError,OSError):
-            pass  # per-row error is visible and retryable
+            pass  # per-row error is visible; integrity failures require a new check
         say(f"Speichern {i+1}/{len(work)} abgeschlossen",(i+1)/len(work))

@@ -145,6 +145,9 @@ class EasyPage(Gtk.ScrolledWindow):
         self.section_info.set_max_width_chars(64)
         self.section_box.append(self.section_info)
         root.append(self.section_box)
+        self.final_report = Gtk.Label(xalign=0,wrap=True,selectable=True)
+        self.final_report.set_max_width_chars(64)
+        root.append(self.final_report)
         self.save = Gtk.Button(label="Vorschlag speichern")
         self.save.add_css_class("suggested-action")
         self.save.connect("clicked",self._save)
@@ -187,10 +190,11 @@ class EasyPage(Gtk.ScrolledWindow):
         self.save_all.set_sensitive(bool(has_batch))
         self.listen.set_visible(bool(listen))
         self.proposal.set_sensitive(bool(listen and self.result.suggestion in self.players))
+        self.final_report.set_visible(bool(available and self.result.final_check))
         self.save.set_visible(bool(suggested))
         self.save.set_sensitive(bool(suggested))
         self.open_folder.set_visible(bool(available and self.result.saved_path))
-        self.keep.set_visible(bool(suggested))
+        self.keep.set_visible(bool(available and self.result.can_decline))
         self.keep.set_label("Original behalten")
         self.position.set_visible(bool(listen))
 
@@ -322,6 +326,7 @@ class EasyPage(Gtk.ScrolledWindow):
         self.rating_label.set_text(item.rating or ("Nach Anhören: Was klingt besser? Bewertung für " + label + " wird nur lokal gespeichert."))
         self._refresh_section_list(0)
         self.quality_report.set_text(item.quality_note)
+        self.final_report.set_text(item.final_check.text() if item.final_check else "")
         self.quality_details.set_expanded(False)
         self.ai_report.set_text(item.ai_note)
         self.ai_report.set_visible(bool(item.ai_note))
@@ -437,7 +442,7 @@ class EasyPage(Gtk.ScrolledWindow):
             self.rating_label.set_text(f"Hörurteil nicht gespeichert: {e}")
 
     def _keep(self,*_):
-        if self.busy or not self.result or not self.result.can_save:
+        if self.busy or not self.result or not self.result.can_decline:
             return
         self._clear_players()
         self.result.decline()
@@ -451,13 +456,27 @@ class EasyPage(Gtk.ScrolledWindow):
     def _save(self,*_):
         if self.busy or not self.result or not self.result.can_save:
             return
+        self.pause()
+        self.saving = True
+        self.parent_window._run_background(self._save_one_worker,self.result,self.parent_window.out_dir)
+
+    def _save_one_worker(self,item,out_dir):
+        parent = self.parent_window
         try:
-            dest = self.result.save(self.parent_window.out_dir)
-            self.parent_window.last_out_dir = str(dest.parent)
-            self.parent_window.open_result.set_sensitive(True)
+            parent._ui(parent.progress.set_text,"Abschlusskontrolle und Speichern …")
+            dest = item.save(out_dir)
+            parent._ui(self._saved_one,dest)
+        except Cancelled:
+            parent._ui(parent.progress.set_text,"Speichern abgebrochen.")
         except (EngineError,OSError):
-            pass  # shown on item
-        self._update_batch()
+            pass  # visible on row
+        finally:
+            parent._ui(self._save_finished)
+            parent._ui(parent._finish,"Bereit")
+
+    def _saved_one(self,dest):
+        self.parent_window.last_out_dir = str(dest.parent)
+        self.parent_window.open_result.set_sensitive(True)
 
     def _save_all(self,*_):
         if self.busy or not self.batch or not any(i.can_save for i in self.batch.items):
@@ -465,7 +484,7 @@ class EasyPage(Gtk.ScrolledWindow):
         # Explicit bulk confirmation; no export with analysis alone.
         dialog = Gtk.MessageDialog(transient_for=self.parent_window,modal=True,
                                    text="Alle noch offenen Vorschläge speichern?",
-                                   secondary_text="Diese Vorschläge sind technisch geprüft, aber keine Klanggarantie. Originaldateien bleiben erhalten.",
+                                   secondary_text="Nur Vorschläge mit bestandener Abschlusskontrolle werden gespeichert. Originaldateien bleiben erhalten.",
                                    buttons=Gtk.ButtonsType.OK_CANCEL)
         def response(dlg,answer):
             dlg.destroy()
