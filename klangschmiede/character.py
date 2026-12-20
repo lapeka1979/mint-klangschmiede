@@ -129,3 +129,29 @@ def classify(diag: Diagnosis) -> Character:
              math.isfinite(level.lra) and level.lra>=8 and
              diag.crest_db is not None and math.isfinite(diag.crest_db) and diag.crest_db>=12)
     return Character("dynamic" if dynamic else "rhythmic" if diag.pulse else "neutral",diag.pulse)
+
+
+# Version the measured categories, so changing classification thresholds in
+# future releases cannot silently reinterpret previously recorded judgments.
+PREFERENCE_CHARACTER_LABELS = {
+    "unclassified": "Frühere / nicht zugeordnete Bewertungen",
+    "dynamic-v1": "Große Dynamik",
+    "rhythmic-v1": "Regelmäßiger rhythmischer Puls",
+    "neutral-v1": "Kein eindeutiges Muster",
+}
+
+
+def preference_character(diag: Diagnosis | None) -> str | None:
+    """Group only sufficiently measurable music; no genre or exact BPM labels."""
+    if diag is None or diag.active_windows < 10 or diag.level is None:
+        return None
+    if (diag.crest_db is None or not math.isfinite(diag.crest_db)
+            or not math.isfinite(diag.level.lufs) or diag.level.lufs <= -70
+            or not math.isfinite(diag.level.lra)):
+        return None
+    profile = classify(diag).profile
+    # Without a pulse, a short clip is not evidence for the neutral group;
+    # the pulse estimator requires at least two 12-second sections.
+    if not math.isfinite(diag.seconds) or (profile=="neutral" and diag.seconds<24):
+        return None
+    return profile + "-v1"

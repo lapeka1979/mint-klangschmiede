@@ -6,6 +6,7 @@ from .adaptive import PEAK_ONLY
 from .blind import MIN_SONGS, profile_token, preview_covers_window_strengths
 from .comparison import ORIGINAL, source_identity
 from .engine import EngineError
+from .character import preference_character, PREFERENCE_CHARACTER_LABELS
 
 CONFIRMED = "Messbar wirksamer Hörkandidat"
 
@@ -17,6 +18,7 @@ class ListeningVote:
     profile: str
     suggestion: str
     source_identity: tuple
+    character: str = "unclassified"
 
 
 def eligible(result, candidate):
@@ -29,13 +31,14 @@ def eligible(result, candidate):
 
 
 def vote_context(result, suggestion, digest):
-    if not digest or not suggestion:
+    character = preference_character(getattr(result,"diagnosis",None))
+    if not digest or not suggestion or character is None:
         return None
     c = next((c for c in result.candidates if c.name==suggestion),None)
     if c is None or not eligible(result,c):
         return None
     return ListeningVote(digest,result.comparison.format,profile_token(c),suggestion,
-                         result.comparison.source_identity)
+                         result.comparison.source_identity,character)
 
 
 def record_vote(store, vote, source, choice):
@@ -43,7 +46,7 @@ def record_vote(store, vote, source, choice):
         raise EngineError("Keine gültige A/B-Bewertung verfügbar.")
     if source_identity(source) != vote.source_identity:
         raise EngineError("Quelldatei verändert; Hörbewertung nicht gespeichert.")
-    store.record_easy(vote.song_hash,vote.format,vote.profile,choice)
+    store.record_easy(vote.song_hash,vote.format,vote.profile,choice,vote.character)
 
 
 def apply_preferences(result, store, digest):
@@ -55,9 +58,12 @@ def apply_preferences(result, store, digest):
     default = next((c for c in result.candidates if c.name==result.recommended),None)
     if default is None or not eligible(result,default):
         return ""
+    character = preference_character(getattr(result,"diagnosis",None))
+    if character is None:
+        return "Klangcharakter nicht ausreichend messbar; kein persönliches Hörprofil angewendet."
+    label = PREFERENCE_CHARACTER_LABELS[character]
     fmt = result.comparison.format
-    evidence = store.easy_counts(fmt,exclude=digest)
-    prior = store.blind_counts_excluding(fmt,digest)
+    evidence = store.easy_counts(fmt,exclude=digest,character=character)
     def preference(c):
         token = profile_token(c)
         votes = evidence.get(token,{})
@@ -67,11 +73,6 @@ def apply_preferences(result, store, digest):
                 return -1
             if votes.get("proposal",0)*3 >= 2*n:
                 return 1
-        # Older expert blind preferences can endorse an exact profile, but
-        # cannot establish rejection of a profile they may not have heard.
-        total = sum(prior.values())
-        if not n and total >= MIN_SONGS and prior.get(token,0)*3 >= 2*total:
-            return 1
         return 0
     safe = [c for c in result.candidates if eligible(result,c)
             and all(w in default.window_strengths and p<=default.window_strengths[w]
@@ -79,19 +80,19 @@ def apply_preferences(result, store, digest):
     initial = preference(default)
     positive = [c for c in safe if preference(c)==1]
     if initial == 1:
-        return "Dein Hörprofil bestätigt den technisch geprüften Vorschlag."
+        return f"Dein Hörprofil ({label}) bestätigt den technisch geprüften Vorschlag."
     if positive:
         chosen = min(positive,key=lambda c:(-len(c.window_strengths),sum(c.window_strengths.values()),c.name))
     elif initial == -1:
         others = [c for c in safe if preference(c)>=0]
         chosen = min(others,key=lambda c:(-len(c.window_strengths),sum(c.window_strengths.values()),c.name)) if others else None
     else:
-        return ""
+        return f"Hörprofil ({label}): noch keine eindeutige Präferenz für einen passenden Vorschlag."
     if chosen:
         result.recommended = chosen.name
     else:
         result.recommended = PEAK_ONLY if any(c.name==PEAK_ONLY and c.status=="Kandidat für Pegelschutz"
                                                 for c in result.candidates) else None
-    result.reason = ("Persönliches Hörprofil: bereits geprüfte schonendere Alternative gewählt."
-                     if chosen else "Persönliches Hörprofil: diese Korrektur häufiger abgelehnt; Pegelschutz oder Original bevorzugt.")
+    result.reason = (f"Persönliches Hörprofil ({label}): bereits geprüfte schonendere Alternative gewählt."
+                     if chosen else f"Persönliches Hörprofil ({label}): diese Korrektur häufiger abgelehnt; Pegelschutz oder Original bevorzugt.")
     return result.reason

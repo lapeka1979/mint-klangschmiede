@@ -630,3 +630,27 @@ weiteren Exporte erzeugt. Das Hörprofil kann vor der Prüfung deaktiviert
 und unter Hörprofil vollständig gelöscht werden. Es ist eine lokale
 statistische Präferenzregel, kein trainiertes KI-Modell und keine
 Klanggarantie.
+
+
+## Version 3.8 – Charakterabhängiges Hörprofil
+
+Die persönliche Automatik unterscheidet nun drei messbare Klangcharaktere:
+
+- Große Dynamik (wie bei der Charakteranalyse seit 3.4).
+- Regelmäßiger rhythmischer Puls.
+- Kein eindeutiges Muster bei mindestens 24 Sekunden Dauer.
+
+Mindestens zehn aktive Messfenster, endliche Lautheit und Dynamikwerte
+sind für eine Lernzuordnung erforderlich. Das sind keine Musikgenres;
+Disco Polo und Techno können zur gleichen Gruppe gehören. Es wird keine
+zusätzliche Audioanalyse benötigt. Persönliche Urteile zählen nur bei
+gleichem Charakter, Zielformat und exaktem EQ-Profil. Wie bisher sind drei
+andere Dateihashes und mindestens zwei Drittel übereinstimmende Urteile
+notwendig. Keine automatische Übertragung zwischen Gruppen.
+
+Die bestehende SQLite-Tabelle wird um eine Charakterspalte erweitert.
+Bewertungen aus 3.7 bleiben als nicht zugeordnet erhalten; ältere
+Experten-Blindbewertungen bleiben ebenfalls sichtbar, beeinflussen aber
+die charakterabhängige Automatik nicht. Ein neues Urteil derselben Datei
+und desselben Formats ersetzt das alte Urteil. Alle bisherigen
+Schutzregeln, Intensitätsgrenzen, Abwahl und Löschfunktionen gelten weiter.

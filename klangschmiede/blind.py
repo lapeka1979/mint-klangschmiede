@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .comparison import Comparison, ORIGINAL, source_identity
+from .character import PREFERENCE_CHARACTER_LABELS
 from .engine import EngineError, analyze
 
 LEVEL_TOLERANCE = 0.3  # LU, tatsächlich gemessene Ausschnittslautheit
@@ -152,7 +153,15 @@ class PreferenceStore:
             conn.execute("""CREATE TABLE IF NOT EXISTS easy_votes (
                 song_hash TEXT NOT NULL, format TEXT NOT NULL, profile TEXT NOT NULL,
                 choice TEXT NOT NULL CHECK(choice IN ('original','proposal','equal')),
+                character TEXT NOT NULL DEFAULT 'unclassified',
                 PRIMARY KEY(song_hash,format))""")
+            # Preserve old votes without inferring character from their hashes.
+            # Serialize schema upgrades and re-check under the write lock.
+            if "character" not in {r[1] for r in conn.execute("PRAGMA table_info(easy_votes)")}:
+                with conn:
+                    conn.execute("BEGIN IMMEDIATE")
+                    if "character" not in {r[1] for r in conn.execute("PRAGMA table_info(easy_votes)")}:
+                        conn.execute("ALTER TABLE easy_votes ADD COLUMN character TEXT NOT NULL DEFAULT 'unclassified'")
         except BaseException:
             conn.close()
             raise
@@ -208,36 +217,43 @@ class PreferenceStore:
             return Counter(dict(conn.execute(
                 "SELECT strength, count(*) FROM votes WHERE format=? GROUP BY strength", (fmt + PREFERENCE_SCHEMA,))))
 
-    def record_easy(self, song_hash, fmt, profile, choice):
+    def record_easy(self, song_hash, fmt, profile, choice, character="unclassified"):
+        if character not in PREFERENCE_CHARACTER_LABELS:
+            raise ValueError("Unbekannter Klangcharakter.")
         with closing(self._open()) as conn, conn:
-            conn.execute("INSERT OR REPLACE INTO easy_votes VALUES (?,?,?,?)",
-                         (song_hash,fmt,profile,choice))
+            conn.execute("INSERT OR REPLACE INTO easy_votes (song_hash,format,profile,choice,character) VALUES (?,?,?,?,?)",
+                         (song_hash,fmt,profile,choice,character))
 
-    def easy_counts(self, fmt, exclude=""):
+    def easy_counts(self, fmt, exclude="", character=None):
         if not self.path.exists():
             return {}
         with closing(self._open()) as conn:
-            rows = conn.execute("SELECT profile,choice,count(*) FROM easy_votes WHERE format=? AND song_hash<>? GROUP BY profile,choice",
-                                (fmt,exclude)).fetchall()
+            query = "SELECT profile,choice,count(*) FROM easy_votes WHERE format=? AND song_hash<>?"
+            args = (fmt,exclude)
+            if character is not None:
+                query += " AND character=?"
+                args += (character,)
+            rows = conn.execute(query+" GROUP BY profile,choice",args).fetchall()
         counts = {}
         for profile,choice,n in rows:
             counts.setdefault(profile,Counter())[choice] = n
         return counts
 
-    def blind_counts_excluding(self, fmt, exclude):
-        if not self.path.exists():
-            return Counter()
-        with closing(self._open()) as conn:
-            return Counter(dict(conn.execute(
-                "SELECT strength,count(*) FROM votes WHERE format=? AND song_hash<>? GROUP BY strength",
-                (fmt+PREFERENCE_SCHEMA,exclude))))
-
     def easy_summary(self, fmt):
-        rows = self.easy_counts(fmt)
-        n = sum(sum(v.values()) for v in rows.values())
-        lines = [f"Automatik: {n} bewertete Dateien ({fmt.upper()}); Lernen ab drei verschiedenen Dateien je Profil."]
-        for profile,votes in sorted(rows.items()):
-            lines.append(f"{preference_label(profile)}: Original {votes['original']}, Vorschlag {votes['proposal']}, gleich gut {votes['equal']}.")
+        rows = []
+        if self.path.exists():
+            with closing(self._open()) as conn:
+                rows = conn.execute("SELECT character,profile,choice,count(*) FROM easy_votes WHERE format=? GROUP BY character,profile,choice",
+                                    (fmt,)).fetchall()
+        groups = {}
+        for character,profile,choice,n in rows:
+            groups.setdefault(character,{}).setdefault(profile,Counter())[choice] = n
+        total = sum(r[3] for r in rows)
+        lines = [f"Automatik: {total} bewertete Dateien ({fmt.upper()}); Lernen ab drei verschiedenen Dateien je Klangcharakter und EQ-Profil."]
+        for character,profiles in sorted(groups.items()):
+            lines.append(PREFERENCE_CHARACTER_LABELS.get(character,"Unbekannter Klangcharakter") + ":")
+            for profile,votes in sorted(profiles.items()):
+                lines.append(f"{preference_label(profile)}: Original {votes['original']}, Vorschlag {votes['proposal']}, gleich gut {votes['equal']}.")
         return "\n".join(lines)
 
     def clear(self):

@@ -1081,7 +1081,7 @@ class Window(Gtk.ApplicationWindow):
         def refresh():
             try:
                 info.set_text("Adaptive Blindbewertungen, Abschnittsentscheidungen und Automatik-Hörurteile werden lokal gespeichert. "
-                              "Keine Audiodateien oder Dateinamen. Ältere Bewertungen bleiben gespeichert; ab 2.7 werden hörbare Bandstärken aus bestätigten Zeitfenstern separat bewertet.\n\n" +
+                              "Keine Audiodateien oder Dateinamen. Seit 3.8 lernt die Automatik getrennt nach messbarem Klangcharakter. Frühere Bewertungen bleiben sichtbar, beeinflussen diese gruppenspezifischen Vorschläge aber nicht.\n\n" +
                               "\n\n".join(self.preferences.easy_summary(fmt) + "\n" + self.preferences.summary(fmt) + "\n" + self.preferences.section_summary(fmt) for fmt in ("wav", "wav16", "flac", "mp3")))
             except Exception as e:
                 info.set_text(f"Hörpräferenzen nicht lesbar: {e}")

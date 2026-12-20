@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import math
 from .diagnostics import Diagnosis
-from .character import classify
+from .character import classify, preference_character, PREFERENCE_CHARACTER_LABELS
 
 
 def _time(seconds):
@@ -28,6 +28,11 @@ def beginner_report(diag: Diagnosis | None) -> str:
     character = classify(diag)
     limit = character.maximum(20)
     lines = [f"Klangcharakter: {character.text()} Sanfte EQ-Prüfung bis {limit} %."]
+    bucket = preference_character(diag)
+    if bucket is None:
+        lines.append("Persönliches Hörprofil: Klangcharakter nicht ausreichend messbar; diese Datei liefert keine Lernbewertung.")
+    else:
+        lines.append(f"Persönliches Hörprofil: {PREFERENCE_CHARACTER_LABELS[bucket]}. Nur Bewertungen aus dieser Gruppe und demselben Zielformat zählen.")
     level = diag.level
     if level and math.isfinite(level.true_peak) and math.isfinite(level.lufs) and level.lufs > -70:
         if level.true_peak > -1:

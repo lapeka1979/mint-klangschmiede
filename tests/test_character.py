@@ -80,3 +80,19 @@ class CharacterTest(unittest.TestCase):
                     self.assertEqual(set(render.call_args.args[1]),expected)
             with self.assertRaises(EngineError):
                 render_adaptive(str(p),maximum=100,fast_original=True)
+
+    def test_preference_categories_require_measurable_character(self):
+        from klangschmiede.character import preference_character
+        d=Diagnosis(36,[],36,8,Analysis(-16,-3,3),pulse=Pulse(120,3,3))
+        self.assertEqual(preference_character(d),"rhythmic-v1")
+        d.pulse=None
+        self.assertEqual(preference_character(d),"neutral-v1")
+        d.seconds=12
+        self.assertIsNone(preference_character(d))
+        d.crest_db=14
+        d.level=Analysis(-16,-3,9)
+        self.assertEqual(preference_character(d),"dynamic-v1")
+        for bad in (None,float("nan"),float("inf")):
+            d.crest_db=bad
+            self.assertIsNone(preference_character(d))
+        self.assertIsNone(preference_character(None))

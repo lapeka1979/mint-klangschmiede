@@ -1,5 +1,12 @@
 # Änderungsprotokoll
 
+## 3.8.0 – Charakterabhängiges Hörprofil
+
+- Automatik-Hörurteile getrennt nach großer Dynamik, regelmäßigem rhythmischen Puls und ausreichend gemessenem neutralen Klang speichern und auswerten.
+- Drei andere Dateien und zwei Drittel Übereinstimmung innerhalb desselben Klangcharakters, EQ-Profils und Zielformats erforderlich. Keine genrespezifischen Behauptungen.
+- Bestehende Datenbank automatisch erweitern; 3.7-Hörurteile und Expertenbewertungen bleiben erhalten, werden aber mangels Klangcharakter nicht auf neue Gruppen übertragen.
+- Bei unzureichender Messung keine Lernbewertung; bisherige technische Schutzgrenzen und sichere Ausweichvarianten unverändert.
+
 ## 3.7.0 – Persönliches Hörprofil für die Automatik
 
 - Nach einem gleich lauten A/B-Vergleich bewusst Original, Vorschlag oder Gleich gut bewerten; getrennt vom Speichern, keine automatischen Stimmen.

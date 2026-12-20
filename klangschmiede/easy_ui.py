@@ -7,6 +7,7 @@ from .comparison import ORIGINAL
 from .batch import unique_sources, render_batch, save_suggestions
 from .engine import Cancelled, EngineError
 from .personal import record_vote
+from .character import PREFERENCE_CHARACTER_LABELS
 import sqlite3
 
 
@@ -302,7 +303,8 @@ class EasyPage(Gtk.ScrolledWindow):
         self.source = item.source
         self.message.set_text(item.message + (f"\nSpeichern fehlgeschlagen: {item.save_error}" if item.save_error else "") +
                               (f"\nGespeichert: {item.saved_path}" if item.saved_path else ""))
-        self.rating_label.set_text(item.rating or "Nach Anhören: Was klingt besser? Bewertung wird nur lokal gespeichert.")
+        label = PREFERENCE_CHARACTER_LABELS.get(item.listening_vote.character,"") if item.listening_vote else ""
+        self.rating_label.set_text(item.rating or ("Nach Anhören: Was klingt besser? Bewertung für " + label + " wird nur lokal gespeichert."))
         self.quality_report.set_text(item.quality_note)
         self.quality_details.set_expanded(False)
         self.ai_report.set_text(item.ai_note)

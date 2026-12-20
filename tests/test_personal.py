@@ -8,6 +8,8 @@ from klangschmiede.adaptive import Candidate, PEAK_ONLY
 from klangschmiede.blind import PreferenceStore, BlindSession
 from klangschmiede.comparison import ORIGINAL, source_identity
 from klangschmiede.engine import EngineError, Analysis
+from klangschmiede.diagnostics import Diagnosis
+from klangschmiede.character import Pulse
 from klangschmiede.personal import apply_preferences, record_vote, vote_context
 from klangschmiede.easy import render_easy
 
@@ -32,20 +34,22 @@ class PersonalTest(unittest.TestCase):
             exports=dict.fromkeys(names,"export"),clips=dict.fromkeys([ORIGINAL,*names],"clip"),
             source_identity=source_identity(self.src))
         self.result=SimpleNamespace(comparison=self.pv,candidates=candidates,recommended="20",
-                                    reason="",cleanup=lambda:None)
+                                    reason="",diagnosis=Diagnosis(36,[],36,8,Analysis(-16,-3,3),pulse=Pulse(120,3,3)),cleanup=lambda:None)
 
     def tearDown(self):
         self.tmp.cleanup()
 
-    def votes(self,profile,choice,fmt="wav",songs=("a","b","c")):
+    def votes(self,profile,choice,fmt="wav",songs=("a","b","c"),character="rhythmic-v1"):
         for song in songs:
-            self.store.record_easy(song,fmt,profile,choice)
+            self.store.record_easy(song,fmt,profile,choice,character)
 
     def test_vote_identity_latest_reset_and_format(self):
         vote=vote_context(self.result,"20","hash")
         record_vote(self.store,vote,self.src,"original")
         record_vote(self.store,vote,self.src,"equal")
         self.assertEqual(self.store.easy_counts("wav"),{"tame_highs=20":{"equal":1}})
+        self.assertEqual(vote.character,"rhythmic-v1")
+        self.assertIn("Regelmäßiger rhythmischer Puls",self.store.easy_summary("wav"))
         self.assertIn("Original 0, Vorschlag 0, gleich gut 1",self.store.easy_summary("wav"))
         self.assertFalse(self.store.easy_counts("mp3"))
         self.assertFalse(self.store.easy_counts("wav",exclude="hash"))
@@ -58,7 +62,7 @@ class PersonalTest(unittest.TestCase):
     def test_positive_can_only_choose_verified_no_stronger_subset(self):
         for profile in ("tame_highs=35","tame_highs=5","demud=10"):
             self.votes(profile,"proposal",songs=(profile+"a",profile+"b",profile+"c"))
-        self.assertFalse(apply_preferences(self.result,self.store,"current"))
+        self.assertIn("noch keine eindeutige Präferenz",apply_preferences(self.result,self.store,"current"))
         self.assertEqual(self.result.recommended,"20")
         self.votes("tame_highs=10","proposal")
         self.assertTrue(apply_preferences(self.result,self.store,"current"))
@@ -66,10 +70,10 @@ class PersonalTest(unittest.TestCase):
 
     def test_negative_threshold_excludes_current_and_falls_back(self):
         self.votes("tame_highs=20","original",songs=("a","b"))
-        self.assertFalse(apply_preferences(self.result,self.store,"current"))
-        self.store.record_easy("current","wav","tame_highs=20","original")
-        self.assertFalse(apply_preferences(self.result,self.store,"current"))
-        self.store.record_easy("c","wav","tame_highs=20","equal")
+        self.assertIn("noch keine eindeutige Präferenz",apply_preferences(self.result,self.store,"current"))
+        self.store.record_easy("current","wav","tame_highs=20","original","rhythmic-v1")
+        self.assertIn("noch keine eindeutige Präferenz",apply_preferences(self.result,self.store,"current"))
+        self.store.record_easy("c","wav","tame_highs=20","equal","rhythmic-v1")
         self.assertTrue(apply_preferences(self.result,self.store,"current"))
         self.assertEqual(self.result.recommended,"10")
         self.result.recommended="20"
@@ -77,15 +81,51 @@ class PersonalTest(unittest.TestCase):
         self.assertTrue(apply_preferences(self.result,self.store,"current"))
         self.assertEqual(self.result.recommended,PEAK_ONLY)
 
-    def test_existing_blind_votes_only_endorse_exact_profile(self):
+    def test_legacy_and_blind_votes_not_assigned_character(self):
         for song in ("a","b","c"):
             session=BlindSession((ORIGINAL,"low"),(-16,-16),{ORIGINAL:0,"low":"tame_highs=10"},song)
             self.store.record(session,session.reveal(1))
-        self.assertTrue(apply_preferences(self.result,self.store,"current"))
+        self.votes("tame_highs=10","proposal",character="unclassified")
+        self.assertIn("noch keine eindeutige Präferenz",apply_preferences(self.result,self.store,"current"))
+        self.assertEqual(self.result.recommended,"20")
+        self.assertEqual(self.store.counts("wav"),{"tame_highs=10":3})
+
+    def test_opposing_character_preferences_never_mix(self):
+        self.votes("tame_highs=20","original",character="rhythmic-v1")
+        self.votes("tame_highs=10","proposal",songs=("d","e","f"),character="rhythmic-v1")
+        self.votes("tame_highs=20","proposal",songs=("g","h","i"),character="neutral-v1")
+        self.assertIn("rhythmischer Puls",apply_preferences(self.result,self.store,"current"))
         self.assertEqual(self.result.recommended,"10")
         self.result.recommended="20"
-        self.store.record_easy("d","wav","tame_highs=10","equal")
-        self.assertFalse(apply_preferences(self.result,self.store,"current"))
+        self.result.diagnosis.pulse=None
+        self.assertIn("Kein eindeutiges Muster",apply_preferences(self.result,self.store,"current"))
+        self.assertEqual(self.result.recommended,"20")
+        self.result.diagnosis.crest_db=14
+        self.result.diagnosis.level=Analysis(-16,-3,9)
+        self.assertIn("noch keine eindeutige Präferenz",apply_preferences(self.result,self.store,"current"))
+        self.assertEqual(self.result.recommended,"20")
+
+    def test_unmeasurable_does_not_train_or_use_preferences(self):
+        self.votes("tame_highs=10","proposal")
+        self.result.diagnosis.active_windows=3
+        self.assertIn("nicht ausreichend messbar",apply_preferences(self.result,self.store,"current"))
+        self.assertIsNone(vote_context(self.result,"20","hash"))
+        self.assertEqual(self.result.recommended,"20")
+
+    def test_migration_from_37_and_replacement(self):
+        import sqlite3
+        from contextlib import closing
+        with closing(sqlite3.connect(self.store.path)) as conn, conn:
+            conn.execute("CREATE TABLE easy_votes (song_hash TEXT NOT NULL, format TEXT NOT NULL, profile TEXT NOT NULL, choice TEXT NOT NULL, PRIMARY KEY(song_hash,format))")
+            conn.execute("INSERT INTO easy_votes VALUES ('a','wav','tame_highs=10','proposal')")
+        self.assertEqual(self.store.easy_counts("wav",character="unclassified"),{"tame_highs=10":{"proposal":1}})
+        self.assertFalse(self.store.easy_counts("wav",character="rhythmic-v1"))
+        self.assertIn("nicht zugeordnete",self.store.easy_summary("wav"))
+        self.store.record_easy("a","wav","tame_highs=10","original","rhythmic-v1")
+        self.assertFalse(self.store.easy_counts("wav",character="unclassified"))
+        self.assertEqual(self.store.easy_counts("wav",character="rhythmic-v1"),{"tame_highs=10":{"original":1}})
+        self.store.clear()
+        self.assertFalse(self.store.easy_counts("wav"))
 
     def test_unheard_or_unmatched_cannot_train(self):
         self.pv.source_start=5
