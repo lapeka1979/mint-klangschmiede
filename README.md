@@ -459,3 +459,30 @@ gute Spurensumme beweist keine saubere Trennung. Die KI liefert zusätzliche
 Hörhinweise, nicht automatisch eine andere Klangbearbeitung. Kein Remix der
 KI-Spuren, kein Upload, kein automatisches Speichern. Bei fehlender KI oder einem
 Trennfehler funktioniert die normale Automatik weiter.
+
+## Version 3.1 – Automatische Song-Warteschlange
+
+Im Automatik-Modus können mehrere Audiodateien auf einmal ausgewählt oder
+hineingezogen werden. Die Software prüft sie nacheinander mit denselben
+konservativen Regeln wie bei einem einzelnen Song. Gleiche Dateipfade und
+Hardlinks werden nur einmal verarbeitet. Ein kaputter Song blockiert nicht den
+Rest der Warteschlange. Beim Abbruch bleiben abgeschlossene Prüfungen verfügbar;
+die noch nicht geprüften Songs sind entsprechend gekennzeichnet.
+
+Die Ergebnisliste zeigt pro Song, ob ein Hörvorschlag vorliegt, keine sichere
+Korrektur gefunden wurde, ein Fehler auftrat oder eine Datei gespeichert wurde.
+Die Hörprobe des gewählten Songs lässt sich direkt vergleichen. Einzelne
+Vorschläge kannst du speichern oder ablehnen. **Alle noch offenen Vorschläge
+speichern** erfordert eine Bestätigung und speichert nur geprüfte, nicht
+abgelehnte und noch nicht gespeicherte Vorschläge. Eine technisch geprüfte
+Korrektur ist weiterhin keine Garantie für subjektiv besseren Klang.
+
+Die Render-Alternativen werden nach jedem Song entfernt. Bis zur Entscheidung
+bleiben pro vorgeschlagenem Titel nur der vollständige geprüfte Master und zwei
+Hörproben temporär erhalten; bei keinem Vorschlag nur die Original-Hörprobe.
+Der Speicherbedarf wächst damit mit den tatsächlich zu prüfenden Ergebnissen,
+nicht mit allen Kandidaten. Bei neuer Auswahl, neuer Prüfung oder Schließen
+werden die temporären Ergebnisse entfernt. Gespeicherte Ausgaben bleiben
+erhalten. Wurde eine Quelldatei seit der Prüfung verändert, wird ihr Master
+nicht exportiert. Fehler beim Speichern bleiben pro Song sichtbar und können
+erneut versucht werden. Die optionale KI wird nur auf Wunsch pro Song ausgeführt.

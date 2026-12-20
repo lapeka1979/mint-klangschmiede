@@ -1,5 +1,12 @@
 # Änderungsprotokoll
 
+## 3.1.0 – Automatische Song-Warteschlange
+
+- Mehrere Dateien in der Automatik auswählen, doppelte Dateien überspringen, nacheinander einzeln prüfen.
+- Ergebnisliste mit Hörvorschlag, Original, Fehler, gespeichert und nicht geprüft; Abbruch behält abgeschlossene Prüfungen.
+- Nur den bestätigten Voll-Export und benötigte Hörproben temporär behalten; Alternativen sofort aufräumen.
+- Vorschläge einzeln oder nach ausdrücklicher Sammelbestätigung speichern; Originale und bestehende Ausgaben bleiben unverändert.
+
 ## 3.0.0 – Automatik für Einsteiger
 
 - Einfache Standardansicht: einen Song wählen, sanft prüfen, Original und Vorschlag hören, ausdrücklich speichern oder Original behalten. Alle bisherigen Bedienelemente im Expertenmodus.

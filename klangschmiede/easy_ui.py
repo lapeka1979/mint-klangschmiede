@@ -3,9 +3,9 @@ from pathlib import Path
 
 from gi.repository import Gtk, Gdk
 
-from .comparison import ORIGINAL, save_variant, source_identity
-from .easy import render_easy
-from .engine import AUDIO_EXT, Cancelled, EngineError
+from .comparison import ORIGINAL
+from .batch import unique_sources, render_batch, save_suggestions
+from .engine import Cancelled, EngineError
 
 
 class EasyPage(Gtk.ScrolledWindow):
@@ -15,13 +15,15 @@ class EasyPage(Gtk.ScrolledWindow):
         super().__init__(hscrollbar_policy=Gtk.PolicyType.NEVER)
         self.parent_window = parent
         self.source = None
+        self.sources = []
+        self.batch = None
         self.result = None
+        self._updating_selection = False
         self.players = {}
         self.active = None
-        self.saved = False
-        self.saved_path = None
         self.ai_ready = False
         self.busy = False
+        self.saving = False
         root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL,spacing=18,
                        margin_top=26,margin_bottom=26,margin_start=24,margin_end=24,
                        width_request=320)
@@ -31,8 +33,8 @@ class EasyPage(Gtk.ScrolledWindow):
         title.add_css_class("title-1")
         root.append(title)
         root.append(Gtk.Label(label="Musik sanft verbessern, ohne ihren Charakter zu verlieren.",xalign=0,wrap=True))
-        self.pick = Gtk.Button(label="Song auswählen …")
-        self.pick.connect("clicked",lambda *_:parent._open_files("Song auswählen",False,self._chosen))
+        self.pick = Gtk.Button(label="Songs auswählen …")
+        self.pick.connect("clicked",lambda *_:parent._open_files("Songs auswählen",True,self._chosen))
         root.append(self.pick)
         self.file = Gtk.Label(label="Noch kein Song gewählt",xalign=0,wrap=True)
         root.append(self.file)
@@ -56,7 +58,7 @@ class EasyPage(Gtk.ScrolledWindow):
         self.install = Gtk.Button(label="KI einrichten (optional, ca. 1,2 GB)")
         self.install.connect("clicked",lambda *_:parent.on_install_stems(None))
         root.append(self.install)
-        self.start = Gtk.Button(label="Klang automatisch prüfen")
+        self.start = Gtk.Button(label="Songs automatisch prüfen")
         self.start.add_css_class("suggested-action")
         self.start.connect("clicked",self._start)
         root.append(self.start)
@@ -72,6 +74,16 @@ class EasyPage(Gtk.ScrolledWindow):
         self.message.set_max_width_chars(64)
         self.message.set_selectable(True)
         root.append(self.message)
+        self.batch_summary = Gtk.Label(xalign=0,wrap=True)
+        self.batch_summary.set_max_width_chars(64)
+        root.append(self.batch_summary)
+        self.batch_select = Gtk.DropDown.new_from_strings([])
+        self.batch_select.set_hexpand(True)
+        self.batch_select.connect("notify::selected",self._selection_changed)
+        root.append(self.batch_select)
+        self.save_all = Gtk.Button(label="Alle noch offenen Vorschläge speichern")
+        self.save_all.connect("clicked",self._save_all)
+        root.append(self.save_all)
         self.ai_report = Gtk.Label(xalign=0,wrap=True)
         self.ai_report.set_visible(False)
         self.ai_report.set_max_width_chars(64)
@@ -102,22 +114,29 @@ class EasyPage(Gtk.ScrolledWindow):
 
     def _refresh(self):
         available = self.result is not None and not self.busy
-        suggested = available and self.result.suggestion is not None
+        listen = available and self.result.comparison is not None
+        suggested = available and self.result.can_save
+        has_batch = self.batch is not None and not self.busy
         self.pick.set_sensitive(not self.busy)
         self.format.set_sensitive(not self.busy)
         self.ai.set_sensitive(not self.busy and self.ai_ready)
         self.install.set_visible(not self.ai_ready)
         self.install.set_sensitive(not self.busy)
-        self.start.set_sensitive(bool(self.source) and not self.busy)
+        self.start.set_sensitive(bool(self.sources) and not self.busy)
         self.cancel.set_sensitive(self.busy)
-        self.listen.set_visible(available)
-        self.proposal.set_sensitive(bool(suggested))
+        self.batch_summary.set_visible(has_batch)
+        self.batch_select.set_visible(has_batch)
+        self.batch_select.set_sensitive(has_batch)
+        self.save_all.set_visible(bool(has_batch and len(self.batch.items)>1 and any(i.can_save for i in self.batch.items)))
+        self.save_all.set_sensitive(bool(has_batch))
+        self.listen.set_visible(bool(listen))
+        self.proposal.set_sensitive(bool(listen and self.result.suggestion in self.players))
         self.save.set_visible(bool(suggested))
-        self.save.set_sensitive(bool(suggested and not self.saved))
-        self.open_folder.set_visible(bool(available and self.saved_path))
-        self.keep.set_visible(available)
-        self.keep.set_label("Fertig" if self.saved else "Original behalten")
-        self.position.set_visible(available)
+        self.save.set_sensitive(bool(suggested))
+        self.open_folder.set_visible(bool(available and self.result.saved_path))
+        self.keep.set_visible(bool(suggested))
+        self.keep.set_label("Original behalten")
+        self.position.set_visible(bool(listen))
 
     def set_busy(self,busy):
         self.busy = busy
@@ -130,19 +149,21 @@ class EasyPage(Gtk.ScrolledWindow):
     def _drop(self,_target,files,*_):
         if self.busy:
             return False
-        paths = [f.get_path() for f in files.get_files()]
-        if len(paths)!=1:
-            self.message.set_text("Bitte im Automatik-Modus genau einen Song auswählen.")
-            return False
-        return self._chosen(paths)
+        return self._chosen([f.get_path() for f in files.get_files()])
 
     def _chosen(self,paths):
-        if self.busy or not paths or not paths[0] or Path(paths[0]).suffix.lower() not in AUDIO_EXT:
+        if self.busy:
             return False
-        self.source = paths[0]
-        self.file.set_text(Path(self.source).name)
+        sources = unique_sources(paths)
+        if not sources:
+            self.message.set_text("Bitte mindestens eine Audiodatei auswählen.")
+            return False
+        self.sources = sources
+        self.source = sources[0]
+        preview = ", ".join(Path(p).name for p in sources[:3])
+        self.file.set_text(f"{len(sources)} {'Song' if len(sources)==1 else 'Songs'}: {preview}" + (" …" if len(sources)>3 else ""))
         self._invalidate()
-        self.message.set_text("Bereit. Klang automatisch prüfen lassen.")
+        self.message.set_text("Bereit. Songs automatisch prüfen lassen.")
         return True
 
     def pause(self):
@@ -151,72 +172,105 @@ class EasyPage(Gtk.ScrolledWindow):
         if self.active:
             self.position.set_text("Wiedergabe pausiert.")
 
-    def cleanup(self):
+    def _clear_players(self):
         self.pause()
         self.players.clear()
         self.active = None
-        if self.result:
-            self.result.cleanup()
-            self.result = None
+
+    def cleanup(self):
+        self._clear_players()
+        self.result = None
+        if self.batch:
+            self.batch.cleanup()
+            self.batch = None
 
     def _invalidate(self):
         if not hasattr(self,"message"):
             return
         self.cleanup()
-        self.saved = False
-        self.saved_path = None
         self.ai_report.set_visible(False)
         self.position.set_text("")
         self.message.set_text("Klangprüfung für diese Auswahl starten.")
         self._refresh()
 
     def _start(self,*_):
-        if self.busy or not self.source:
+        if self.busy or not self.sources:
             return
         self._invalidate()
         self.message.set_text("Musik wird analysiert. Das kann einige Minuten dauern.")
-        self.parent_window._run_background(self._worker,self.source,self.FORMATS[self.format.get_selected()],self.ai.get_active() and self.ai_ready)
+        self.parent_window._run_background(self._worker,tuple(self.sources),self.FORMATS[self.format.get_selected()],self.ai.get_active() and self.ai_ready)
 
-    def _worker(self,source,fmt,use_ai):
+    def _worker(self,sources,fmt,use_ai):
         parent = self.parent_window
-        result = None
+        batch = None
         def progress(msg,frac):
             parent._ui(parent.progress.set_text,msg)
             parent._ui(parent.progress.set_fraction,frac)
         try:
-            result = render_easy(source,fmt,use_ai,progress)
-            if parent.closing or parent.cancel_event.is_set():
+            batch = render_batch(sources,fmt,use_ai,progress)
+            if parent.closing:
                 return
-            parent._ui(self._ready,result)
-            result = None
+            parent._ui(self._ready,batch)
+            batch = None
         except Cancelled:
-            parent._ui(self.message.set_text,"Klangprüfung abgebrochen. Original unverändert.")
+            parent._ui(self.message.set_text,"Klangprüfung abgebrochen. Originale unverändert.")
         except Exception as e:
             parent._ui(self.message.set_text,f"Klangprüfung fehlgeschlagen: {e}")
         finally:
-            if result:
-                result.cleanup()
+            if batch:
+                batch.cleanup()
             parent._ui(parent._finish,"Bereit")
 
-    def _ready(self,result):
-        if self.parent_window.closing or self.parent_window.cancel_event.is_set():
-            result.cleanup()
+    def _ready(self,batch):
+        if self.parent_window.closing:
+            batch.cleanup()
             return
         self.cleanup()
-        self.result = result
-        self.saved = False
-        self.saved_path = None
-        self.message.set_text(result.message)
-        self.ai_report.set_text(result.ai_note)
-        self.ai_report.set_visible(bool(result.ai_note))
-        pv = result.comparison
-        names = [ORIGINAL]+([result.suggestion] if result.suggestion else [])
-        for name in names:
-            media = Gtk.MediaFile.new_for_filename(str(pv.clips[name]))
-            media.set_loop(True)
-            media.connect("notify::error",self._media_error)
-            self.players[name] = media
-        self.position.set_text(f"Hörprobe ab {pv.source_start:.0f} Sekunden; Original und Vorschlag gleich laut, soweit verfügbar.")
+        self.batch = batch
+        index = next((i for i,item in enumerate(batch.items) if item.can_save),0)
+        self._update_batch(index)
+
+    def _update_batch(self,index=None):
+        if self.parent_window.closing or self.batch is None:
+            return
+        if index is None:
+            index = self.batch_select.get_selected()
+        index = min(index,len(self.batch.items)-1)
+        self._updating_selection = True
+        try:
+            self.batch_select.set_model(Gtk.StringList.new([i.label for i in self.batch.items]))
+            self.batch_select.set_selected(index)
+        finally:
+            self._updating_selection = False
+        text = self.batch.summary()
+        if self.batch.cancelled:
+            text += " · Abgebrochen; fertige Ergebnisse bleiben verfügbar."
+        self.batch_summary.set_text(text)
+        self._show_item(index)
+
+    def _selection_changed(self,*_):
+        if self._updating_selection or self.busy or not self.batch:
+            return
+        index = self.batch_select.get_selected()
+        if index < len(self.batch.items):
+            self._show_item(index)
+
+    def _show_item(self,index):
+        self._clear_players()
+        self.result = item = self.batch.items[index]
+        self.source = item.source
+        self.message.set_text(item.message + (f"\nSpeichern fehlgeschlagen: {item.save_error}" if item.save_error else "") +
+                              (f"\nGespeichert: {item.saved_path}" if item.saved_path else ""))
+        self.ai_report.set_text(item.ai_note)
+        self.ai_report.set_visible(bool(item.ai_note))
+        pv = item.comparison
+        if pv:
+            for name,path in pv.clips.items():
+                media = Gtk.MediaFile.new_for_filename(str(path))
+                media.set_loop(True)
+                media.connect("notify::error",self._media_error)
+                self.players[name] = media
+            self.position.set_text(f"Hörprobe ab {pv.source_start:.0f} Sekunden; Vorschlag, falls vorhanden, gleich laut.")
         self._refresh()
 
     def _media_error(self,media,*_):
@@ -238,33 +292,58 @@ class EasyPage(Gtk.ScrolledWindow):
         self.position.set_text("Original wird abgespielt." if name==ORIGINAL else "Vorschlag wird abgespielt.")
 
     def _keep(self,*_):
-        self.cleanup()
-        self.message.set_text("Gespeicherter Master bleibt erhalten. Original unverändert." if self.saved else
-                              "Original bleibt unverändert. Kein Master gespeichert.")
-        self.saved = False
-        self.saved_path = None
-        self.ai_report.set_visible(False)
-        self._refresh()
+        if self.busy or not self.result or not self.result.can_save:
+            return
+        self._clear_players()
+        self.result.decline()
+        self._update_batch()
 
     def _open_saved(self,*_):
-        if self.saved_path:
-            self.parent_window.last_out_dir = str(self.saved_path.parent)
+        if self.result and self.result.saved_path:
+            self.parent_window.last_out_dir = str(self.result.saved_path.parent)
             self.parent_window.on_open_result(None)
 
     def _save(self,*_):
-        if self.busy or not self.result or not self.result.suggestion or self.saved:
+        if self.busy or not self.result or not self.result.can_save:
             return
-        pv = self.result.comparison
         try:
-            if source_identity(pv.source)!=pv.source_identity:
-                raise EngineError("Der Song wurde geändert. Bitte erneut prüfen.")
-            folder = self.parent_window.out_dir or str(Path(pv.source).parent/"klangschmiede")
-            dest = save_variant(pv,self.result.suggestion,folder)
-            self.saved = True
-            self.saved_path = dest
+            dest = self.result.save(self.parent_window.out_dir)
             self.parent_window.last_out_dir = str(dest.parent)
             self.parent_window.open_result.set_sensitive(True)
-            self.message.set_text(f"Gespeichert: {dest}\nDeine Originaldatei bleibt unverändert.")
-        except (EngineError,OSError) as e:
-            self.message.set_text(f"Speichern fehlgeschlagen: {e}")
-        self._refresh()
+        except (EngineError,OSError):
+            pass  # shown on item
+        self._update_batch()
+
+    def _save_all(self,*_):
+        if self.busy or not self.batch or not any(i.can_save for i in self.batch.items):
+            return
+        # Explicit bulk confirmation; no export with analysis alone.
+        dialog = Gtk.MessageDialog(transient_for=self.parent_window,modal=True,
+                                   text="Alle noch offenen Vorschläge speichern?",
+                                   secondary_text="Diese Vorschläge sind technisch geprüft, aber keine Klanggarantie. Originaldateien bleiben erhalten.",
+                                   buttons=Gtk.ButtonsType.OK_CANCEL)
+        def response(dlg,answer):
+            dlg.destroy()
+            if answer == Gtk.ResponseType.OK and not self.busy:
+                self.pause()
+                self.saving = True
+                self.parent_window._run_background(self._save_worker,self.batch,self.parent_window.out_dir)
+        dialog.connect("response",response)
+        dialog.present()
+
+    def _save_worker(self,batch,out_dir):
+        parent = self.parent_window
+        def progress(msg,f):
+            parent._ui(parent.progress.set_text,msg)
+            parent._ui(parent.progress.set_fraction,f)
+        try:
+            save_suggestions(batch,out_dir,progress)
+        except Exception as exc:
+            parent._ui(parent.write,f"Stapel speichern: {exc}")
+        finally:
+            parent._ui(self._save_finished)
+            parent._ui(parent._finish,"Bereit")
+
+    def _save_finished(self):
+        self.saving = False
+        self._update_batch()

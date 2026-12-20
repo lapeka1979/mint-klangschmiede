@@ -464,7 +464,7 @@ class Window(Gtk.ApplicationWindow):
         if button.get_active():
             self.easy_page.pause()
             if self.easy_page.source:
-                self.add_files([self.easy_page.source])
+                self.add_files(self.easy_page.sources)
                 if self.easy_page.source in self.files:
                     self.listbox.select_row(self.listbox.get_row_at_index(self.files.index(self.easy_page.source)))
             self.mode_stack.set_visible_child_name("expert")
@@ -1520,6 +1520,11 @@ class Window(Gtk.ApplicationWindow):
             pass
 
     def on_close(self, *_args) -> bool:
+        if self.easy_page.saving:
+            self.cancel_event.set()
+            self.progress.set_text("Speichervorgang wird sicher beendet …")
+            self.easy_page.message.set_text("Der laufende Speichervorgang wird beendet. Danach kannst du das Fenster schließen.")
+            return True
         self.closing = True
         self.cancel_event.set()
         self.easy_page.cleanup()
