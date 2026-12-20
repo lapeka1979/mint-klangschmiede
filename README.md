@@ -654,3 +654,22 @@ Experten-Blindbewertungen bleiben ebenfalls sichtbar, beeinflussen aber
 die charakterabhängige Automatik nicht. Ein neues Urteil derselben Datei
 und desselben Formats ersetzt das alte Urteil. Alle bisherigen
 Schutzregeln, Intensitätsgrenzen, Abwahl und Löschfunktionen gelten weiter.
+
+
+## Version 3.9 – Einzelne Klangstellen anhören
+
+Bei einem bestätigten EQ-Vorschlag zeigt die Automatik optional jede korrigierte
+Zeitspanne an. Überlappende Korrekturen bilden eine gemeinsame Gruppe.
+„Klangstelle anhören und bewerten“ erstellt auf Anfrage zwei kurze Ausschnitte
+aus der bereits geprüften Formatreferenz und dem vorgeschlagenen Master,
+prüft ihre Lautheitsdifferenz (höchstens 0,3 LU) und mischt die Reihenfolge.
+Nach Anhören beider Varianten kann eine Präferenz oder „Keine Präferenz“
+abgegeben werden. Der aktuelle Master wird dadurch nicht geändert.
+
+Für das lokale Hörprofil gelten dieselben Grenzen wie in 3.8. Mehrere
+Abschnittsurteile und die normale A/B-Wertung derselben Datei zählen je
+exaktem Profil zusammen höchstens einmal. Widersprüche sind uneindeutig.
+Die Automatik überträgt Abschnittsurteile nur auf technisch bestätigte Pläne
+mit demselben exakten EQ-Profil in jeder unabhängigen Korrekturgruppe.
+Ohne messbaren Klangcharakter bleibt die Bewertung auf die Sitzung beschränkt.
+Für die Hörprüfung wird nur die zusätzliche Formatreferenz temporär behalten.

@@ -135,6 +135,43 @@ class PersonalTest(unittest.TestCase):
         self.pv.matched=False
         self.assertIsNone(vote_context(self.result,"20","hash"))
 
+    def test_section_learning_deduplicates_and_supports_uncovered_windows(self):
+        from klangschmiede.adaptive import BASELINE
+        from klangschmiede.section import Section
+        self.pv.exports[BASELINE] = "reference"
+        self.pv.source_start = 5
+        sec = Section((("tame_highs",2.,4.,20),))
+        def vote(song,section,choice,character="rhythmic-v1",fmt="wav"):
+            session = BlindSession((BASELINE,"20"),(-16,-16),{BASELINE:0,"20":section.profile},song,fmt)
+            preview = SimpleNamespace(session=session,section=section)
+            self.assertFalse(self.store.record_easy_section(preview,None,character))
+            self.assertTrue(self.store.record_easy_section(preview,session.reveal(choice),character))
+        vote("a",sec,1)
+        vote("a",Section((("tame_highs",8.,10.,20),)),1)
+        self.store.record_easy("a","wav",sec.profile,"original","rhythmic-v1")
+        self.assertEqual(self.store.easy_counts("wav",character="rhythmic-v1"),{sec.profile:{"equal":1}})
+        vote("b",sec,0)
+        vote("c",sec,0,"neutral-v1")
+        vote("d",sec,0,fmt="mp3")
+        self.assertFalse(apply_preferences(self.result,self.store,"current").startswith("Persönliches"))
+        vote("e",sec,0)
+        self.assertIn("schonendere Alternative",apply_preferences(self.result,self.store,"current"))
+        self.assertEqual(self.result.recommended,"10")
+        self.assertEqual(self.store.easy_counts("wav",exclude="e",character="rhythmic-v1"),{sec.profile:{"equal":1,"original":1}})
+        self.store.clear()
+        self.assertFalse(self.store.easy_counts("wav"))
+
+    def test_mixed_section_profiles_do_not_transfer(self):
+        from klangschmiede.adaptive import BASELINE
+        self.pv.exports[BASELINE] = "reference"
+        other = ("demud",12.,14.)
+        self.base.window_strengths[other] = 10
+        self.base.eligible_windows.add(other)
+        self.pv.source_start = 5
+        self.votes("tame_highs=20;demud=10","original")
+        self.assertFalse(apply_preferences(self.result,self.store,"current"))
+        self.assertEqual(self.result.recommended,"20")
+
     def test_easy_applies_profile_but_optout_keeps_default(self):
         self.votes("tame_highs=10","proposal")
         with patch("klangschmiede.easy.render_adaptive",return_value=self.result) as render, \

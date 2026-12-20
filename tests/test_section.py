@@ -91,6 +91,36 @@ class SectionTest(unittest.TestCase):
                 finally:
                     reduced.cleanup()
                 self.assertTrue(all(p.exists() for p in pv.exports.values()))
+                # Beginner compaction must keep ONLY the necessary two masters.
+                from klangschmiede.batch import compact_result
+                from klangschmiede.comparison import ORIGINAL
+                easy = SimpleNamespace(adaptive=result,comparison=pv,suggestion="high",
+                                       message="checked",ai_note="",cleanup=pv.cleanup)
+                item = compact_result(easy)
+                try:
+                    self.assertEqual(set(item.comparison.exports),{BASELINE,"high"})
+                    self.assertEqual(set(item.comparison.clips),{ORIGINAL,"high"})
+                    self.assertEqual(item.review_sections,(first,second))
+                    with patch("klangschmiede.comparison.master_file",side_effect=AssertionError("no new master")):
+                        local = item.prepare_section(second,shuffle=lambda names:names.reverse())
+                    try:
+                        self.assertLessEqual(max(local.session.levels)-min(local.session.levels),.3)
+                        item.review_character = "neutral-v1"
+                        store = PreferenceStore(Path(folder)/"prefs.sqlite")
+                        winner = local.session.reveal(0)
+                        self.assertTrue(item.rate_section(store,local,winner))
+                        self.assertEqual(item.section_ratings[second],"Vorschlag")
+                        self.assertEqual(store.easy_counts("wav"),{"tame_highs=20":{"proposal":1}})
+                        self.assertTrue(item.can_save)
+                        src.write_bytes(b"changed")
+                        with self.assertRaises(EngineError):
+                            item.rate_section(store,local,winner)
+                        with self.assertRaises(EngineError):
+                            item.prepare_section(second)
+                    finally:
+                        local.cleanup()
+                finally:
+                    item.cleanup()
                 src.write_bytes(b'changed')
                 with self.assertRaisesRegex(EngineError,'Quelle wurde verändert'):
                     prepare_section(result,second)

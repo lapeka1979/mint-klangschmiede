@@ -133,6 +133,18 @@ class EasyPage(Gtk.ScrolledWindow):
             self.rating_buttons.append(button)
         self.rating_box.append(rating_buttons)
         root.append(self.rating_box)
+        self.section_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL,spacing=6)
+        self.section_box.append(Gtk.Label(label="Einzelne Klangstellen vergleichen (optional)",xalign=0,wrap=True))
+        self.section_select = Gtk.DropDown.new_from_strings([])
+        self.section_select.set_hexpand(True)
+        self.section_box.append(self.section_select)
+        self.section_button = Gtk.Button(label="Klangstelle anhören und bewerten")
+        self.section_button.connect("clicked",self._section_start)
+        self.section_box.append(self.section_button)
+        self.section_info = Gtk.Label(xalign=0,wrap=True)
+        self.section_info.set_max_width_chars(64)
+        self.section_box.append(self.section_info)
+        root.append(self.section_box)
         self.save = Gtk.Button(label="Vorschlag speichern")
         self.save.add_css_class("suggested-action")
         self.save.connect("clicked",self._save)
@@ -156,6 +168,9 @@ class EasyPage(Gtk.ScrolledWindow):
         self.preferences.set_sensitive(not self.busy)
         rating = bool(listen and self.result.listening_vote)
         self.rating_box.set_visible(rating)
+        review = bool(listen and self.result.review_sections)
+        self.section_box.set_visible(review)
+        self.section_button.set_sensitive(review and not self.parent_window.blind_window)
         can_rate = rating and {ORIGINAL,self.result.suggestion} <= self.played
         for button in self.rating_buttons:
             button.set_sensitive(bool(can_rate))
@@ -305,6 +320,7 @@ class EasyPage(Gtk.ScrolledWindow):
                               (f"\nGespeichert: {item.saved_path}" if item.saved_path else ""))
         label = PREFERENCE_CHARACTER_LABELS.get(item.listening_vote.character,"") if item.listening_vote else ""
         self.rating_label.set_text(item.rating or ("Nach Anhören: Was klingt besser? Bewertung für " + label + " wird nur lokal gespeichert."))
+        self._refresh_section_list(0)
         self.quality_report.set_text(item.quality_note)
         self.quality_details.set_expanded(False)
         self.ai_report.set_text(item.ai_note)
@@ -318,6 +334,72 @@ class EasyPage(Gtk.ScrolledWindow):
                 self.players[name] = media
             self.position.set_text(f"Hörprobe ab {pv.source_start:.0f} Sekunden; Vorschlag, falls vorhanden, gleich laut.")
         self._refresh()
+
+    def _refresh_section_list(self,index=None):
+        item = self.result
+        entries = item.review_sections if item else ()
+        if index is None:
+            index = self.section_select.get_selected()
+        self.section_select.set_model(Gtk.StringList.new([
+            f"{section.label} · {item.section_ratings.get(section,'offen')}" for section in entries]))
+        if entries:
+            self.section_select.set_selected(min(index,len(entries)-1))
+        n = len(item.section_ratings) if item else 0
+        self.section_info.set_text(f"{n} von {len(entries)} bewertet. Urteile ändern den aktuellen Vorschlag nicht."
+                                   + (" Klangcharakter nicht messbar: nur Sitzungswertung." if item and not item.review_character else ""))
+
+    def _section_start(self,*_):
+        parent = self.parent_window
+        item = self.result
+        index = self.section_select.get_selected()
+        if self.busy or parent.blind_window or not item or index >= len(item.review_sections):
+            return
+        self.pause()
+        parent._run_background(self._section_worker,item,item.review_sections[index])
+
+    def _section_worker(self,item,section):
+        parent = self.parent_window
+        local = None
+        try:
+            parent._ui(parent.progress.set_text,"Klangstelle für Blindvergleich vorbereiten …")
+            local = item.prepare_section(section)
+        except (Cancelled,EngineError,OSError,ValueError,MemoryError) as exc:
+            parent._ui(self.section_info.set_text,f"Klangstelle nicht verfügbar: {exc}")
+        finally:
+            parent._ui(parent._finish,"Bereit")
+        if local is not None:
+            if parent.closing or parent.cancel_event.is_set():
+                local.cleanup()
+            else:
+                parent._ui(self._show_section,item,local)
+
+    def _show_section(self,item,local):
+        parent = self.parent_window
+        if parent.closing or parent.busy or parent.blind_window or self.result is not item:
+            local.cleanup()
+            return
+        from .blind_ui import BlindWindow
+        def vote(session,winner):
+            try:
+                saved = item.rate_section(parent.preferences,local,winner)
+                self._refresh_section_list()
+                parent._refresh_preferences()
+                return ("Lokal für zukünftige Prüfungen gespeichert." if saved else "Nur für diese Sitzung bewertet.") + " Aktueller Vorschlag unverändert."
+            except (EngineError,OSError,sqlite3.Error,ValueError) as exc:
+                return f"Hörurteil nicht gespeichert: {exc}"
+        def close():
+            local.cleanup()
+            parent._blind_closed()
+            self._refresh()
+        try:
+            parent.blind_window = BlindWindow(parent,local.session,local,vote,close,
+                                               section_label=local.section.label)
+            parent.blind_window.present()
+            self._refresh()
+        except BaseException:
+            local.cleanup()
+            parent._blind_closed()
+            raise
 
     def _media_error(self,media,*_):
         if media.get_error() is not None:

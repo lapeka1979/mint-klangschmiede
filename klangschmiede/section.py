@@ -9,7 +9,7 @@ import shutil
 import tempfile
 
 from .adaptive import BASELINE, TARGETS, evaluate_windows, measure_window_checks, planned_settings
-from .blind import BlindSession, fingerprint, LEVEL_TOLERANCE
+from .blind import BlindSession, fingerprint, LEVEL_TOLERANCE, window_profile_token
 from .comparison import source_identity, render_comparison
 from .engine import EngineError, analyze, duration, ffmpeg_bin, _run
 
@@ -36,14 +36,14 @@ class Section:
 
     @property
     def profile(self):
-        return ";".join(sorted(set(f"{k}={p}" for k, _, _, p in self.windows)))
+        return window_profile_token({(k,a,b):p for k,a,b,p in self.windows})
 
 
-def sections(adaptive):
+def sections(adaptive, name=None):
     """Overlapping corrections are inseparable in a pre-rendered audio clip."""
     if adaptive is None:
         return []
-    c = next((c for c in adaptive.candidates if c.name == adaptive.recommended
+    c = next((c for c in adaptive.candidates if c.name == (name if name is not None else adaptive.recommended)
               and c.status == CONFIRMED), None)
     if not c or not c.window_strengths or set(c.window_strengths) != c.eligible_windows:
         return []
@@ -72,10 +72,14 @@ def prepare_section(adaptive, section, shuffle=None):
     """Cut existing masters, never re-encode or re-render full tracks."""
     if section not in sections(adaptive):
         raise EngineError("Abschnitt ist nicht mehr als schonend bestätigt.")
-    pv = adaptive.comparison
+    return prepare_section_from_comparison(adaptive.comparison, adaptive.recommended, section, shuffle)
+
+
+def prepare_section_from_comparison(pv, name, section, shuffle=None):
+    if not pv.matched or BASELINE not in pv.exports or name not in pv.exports or name == BASELINE:
+        raise EngineError("Geprüfte Abschnittsexporte fehlen.")
     if pv.source_identity != source_identity(pv.source):
         raise EngineError("Quelle wurde verändert. Vergleich neu erstellen.")
-    name = adaptive.recommended
     sources = {BASELINE: pv.exports[BASELINE], name: pv.exports[name]}
     # No neighbouring corrections inside this clip. The complete overlapping
     # group is evaluated together, not attributed to an individual band.

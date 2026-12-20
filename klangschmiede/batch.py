@@ -11,6 +11,9 @@ import time
 from .comparison import Comparison, ORIGINAL, save_variant, source_identity
 from .easy import render_easy
 from .personal import ListeningVote
+from .adaptive import BASELINE
+from .section import Section, sections, prepare_section_from_comparison
+from .character import preference_character
 from .engine import AUDIO_EXT, Cancelled, EngineError, _cancelled
 
 
@@ -45,6 +48,25 @@ class BatchItem:
     quality_note: str = ""
     listening_vote: ListeningVote | None = None
     rating: str = ""
+    review_sections: tuple[Section, ...] = ()
+    review_character: str | None = None
+    section_ratings: dict[Section, str] = field(default_factory=dict)
+
+    def prepare_section(self, section, shuffle=None):
+        if not self.comparison or section not in self.review_sections:
+            raise EngineError("Kein bestätigter Klangabschnitt verfügbar.")
+        return prepare_section_from_comparison(self.comparison,self.suggestion,section,shuffle)
+
+    def rate_section(self, store, preview, winner):
+        if (not self.comparison or preview.section not in self.review_sections
+                or not preview.session.voted or winner != preview.session.winner
+                or set(preview.session.names) != {BASELINE,self.suggestion}
+                or source_identity(self.source) != self.comparison.source_identity):
+            raise EngineError("Abschnitt oder Quelldatei verändert; Urteil nicht gespeichert.")
+        choice = "Gleich gut" if winner is None else ("Original" if winner == BASELINE else "Vorschlag")
+        saved = bool(self.review_character and store.record_easy_section(preview,winner,self.review_character))
+        self.section_ratings[preview.section] = choice
+        return saved
 
     @property
     def can_save(self):
@@ -62,6 +84,7 @@ class BatchItem:
         if self.comparison:
             self.comparison.cleanup()
             self.comparison = None
+        self.review_sections = ()
 
     def decline(self):
         if self.can_save:
@@ -104,10 +127,13 @@ class BatchResult:
 
 
 def compact_result(result):
-    """Retain exactly the listening clips and one verified full export, no alternatives."""
+    """Retain two clips, the confirmed master and, for EQ review, its format reference."""
     pv = result.comparison
     name = result.suggestion
     names = [ORIGINAL]+([name] if name else [])
+    adaptive = getattr(result,"adaptive",None)
+    review = tuple(sections(adaptive,name)) if name and pv.matched and BASELINE in pv.exports else ()
+    character = preference_character(getattr(adaptive,"diagnosis",None)) if review else None
     folder = Path(tempfile.mkdtemp(prefix="klangschmiede-stapel-"))
     try:
         root = Path(pv.folder).resolve()
@@ -135,9 +161,22 @@ def compact_result(result):
             else:
                 shutil.move(str(src),dest)
             exports[name] = dest
+        if review:
+            src = owned(pv.exports[BASELINE])
+            dest = folder/f"reference{src.suffix}"
+            if src.exists():
+                shutil.move(str(src),dest)
+            else:
+                alias = next((clips[k] for k in names if Path(pv.clips[k])==src),None)
+                if Path(pv.exports[name])==src:
+                    alias = exports[name]
+                if alias is None:
+                    raise EngineError("Geprüfte Formatreferenz fehlt.")
+                shutil.copy2(alias,dest)
+            exports[BASELINE] = dest
         compact = replace(pv,folder=str(folder),clips=clips,exports=exports)
         return BatchItem(pv.source,"suggested" if name else "original",result.message,compact,name,result.ai_note,quality_note=getattr(result,"quality_note",""),
-                         listening_vote=getattr(result,"listening_vote",None))
+                         listening_vote=getattr(result,"listening_vote",None),review_sections=review,review_character=character)
     except BaseException:
         shutil.rmtree(folder,ignore_errors=True)
         raise

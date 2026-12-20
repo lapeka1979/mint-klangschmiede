@@ -1,5 +1,12 @@
 # Änderungsprotokoll
 
+## 3.9.0 – Einzelne Klangstellen in der Automatik
+
+- Jede bestätigte Korrekturgruppe kann separat, anonym und lautheitsangepasst angehört werden, auch außerhalb der normalen Hörprobe.
+- Die Automatik verwendet die vorhandenen, geprüften Exporte; keine zusätzlichen Mastering-Effekte. Der aktuelle Vorschlag bleibt unverändert.
+- Lokale Abschnittsurteile zählen je Datei und Profil nur einmal; widersprüchliche Urteile sind uneindeutig. Lernen weiterhin erst ab drei anderen Dateien im gleichen Klangcharakter und Format.
+- Abschnittsurteile werden nur auf bereits geprüfte Pläne übertragen, deren unabhängige Gruppen dasselbe exakte EQ-Profil besitzen. Expertenurteile bleiben getrennt.
+
 ## 3.8.0 – Charakterabhängiges Hörprofil
 
 - Automatik-Hörurteile getrennt nach großer Dynamik, regelmäßigem rhythmischen Puls und ausreichend gemessenem neutralen Klang speichern und auswerten.

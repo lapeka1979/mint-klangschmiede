@@ -2,7 +2,8 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from .adaptive import PEAK_ONLY
+from .adaptive import PEAK_ONLY, BASELINE
+from .section import sections
 from .blind import MIN_SONGS, profile_token, preview_covers_window_strengths
 from .comparison import ORIGINAL, source_identity
 from .engine import EngineError
@@ -21,13 +22,23 @@ class ListeningVote:
     character: str = "unclassified"
 
 
-def eligible(result, candidate):
+def technically_eligible(result, candidate):
     p = result.comparison
     return (candidate.status == CONFIRMED and bool(candidate.window_strengths)
             and set(candidate.window_strengths) == candidate.eligible_windows
             and p.matched and p.seconds >= 1 and candidate.name in p.exports
-            and candidate.name in p.clips and ORIGINAL in p.clips
-            and preview_covers_window_strengths(p,candidate.window_strengths))
+            and candidate.name in p.clips and ORIGINAL in p.clips)
+
+def eligible(result, candidate):
+    return technically_eligible(result,candidate) and preview_covers_window_strengths(result.comparison,candidate.window_strengths)
+
+def section_eligible(result, candidate):
+    # Transfer section judgments only to plans whose every independent group
+    # has the same exact EQ profile. Never extrapolate a mixed profile.
+    if not technically_eligible(result,candidate) or BASELINE not in result.comparison.exports:
+        return False
+    groups = sections(result,candidate.name)
+    return bool(groups) and all(g.profile == profile_token(candidate) for g in groups)
 
 
 def vote_context(result, suggestion, digest):
@@ -56,7 +67,7 @@ def apply_preferences(result, store, digest):
     on a profile not actually heard. Exclude the current input hash.
     """
     default = next((c for c in result.candidates if c.name==result.recommended),None)
-    if default is None or not eligible(result,default):
+    if default is None or not (eligible(result,default) or section_eligible(result,default)):
         return ""
     character = preference_character(getattr(result,"diagnosis",None))
     if character is None:
@@ -64,9 +75,10 @@ def apply_preferences(result, store, digest):
     label = PREFERENCE_CHARACTER_LABELS[character]
     fmt = result.comparison.format
     evidence = store.easy_counts(fmt,exclude=digest,character=character)
+    whole_evidence = store.easy_counts(fmt,exclude=digest,character=character,include_sections=False)
     def preference(c):
         token = profile_token(c)
-        votes = evidence.get(token,{})
+        votes = (evidence if section_eligible(result,c) else whole_evidence).get(token,{})
         n = sum(votes.values())
         if n >= MIN_SONGS:
             if votes.get("original",0)*3 >= 2*n:
@@ -74,7 +86,7 @@ def apply_preferences(result, store, digest):
             if votes.get("proposal",0)*3 >= 2*n:
                 return 1
         return 0
-    safe = [c for c in result.candidates if eligible(result,c)
+    safe = [c for c in result.candidates if (eligible(result,c) or section_eligible(result,c))
             and all(w in default.window_strengths and p<=default.window_strengths[w]
                     for w,p in c.window_strengths.items())]
     initial = preference(default)

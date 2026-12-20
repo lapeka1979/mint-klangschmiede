@@ -52,13 +52,16 @@ def fingerprint(path: str) -> str:
     return digest.hexdigest()
 
 
+def window_profile_token(windows) -> str:
+    strengths = {}
+    for (key,_,_),p in windows.items():
+        strengths.setdefault(key,set()).add(p)
+    return ";".join(f"{key}={'/'.join(map(str,sorted(values)))}" for key,values in sorted(strengths.items()))
+
 def profile_token(candidate) -> int | str:
     windows = getattr(candidate, "window_strengths", {})
     if windows:
-        strengths = {}
-        for (key,_,_),p in windows.items():
-            strengths.setdefault(key,set()).add(p)
-        return ";".join(f"{key}={'/'.join(map(str,sorted(values)))}" for key,values in sorted(strengths.items()))
+        return window_profile_token(windows)
     profile = getattr(candidate, "band_strengths", {})
     return ";".join(f"{key}={value}" for key,value in sorted(profile.items())) if profile else candidate.intensity
 
@@ -155,6 +158,11 @@ class PreferenceStore:
                 choice TEXT NOT NULL CHECK(choice IN ('original','proposal','equal')),
                 character TEXT NOT NULL DEFAULT 'unclassified',
                 PRIMARY KEY(song_hash,format))""")
+            conn.execute("""CREATE TABLE IF NOT EXISTS easy_section_votes (
+                song_hash TEXT NOT NULL, format TEXT NOT NULL, section TEXT NOT NULL,
+                profile TEXT NOT NULL, choice TEXT NOT NULL CHECK(choice IN ('original','proposal','equal')),
+                character TEXT NOT NULL,
+                PRIMARY KEY(song_hash,format,section))""")
             # Preserve old votes without inferring character from their hashes.
             # Serialize schema upgrades and re-check under the write lock.
             if "character" not in {r[1] for r in conn.execute("PRAGMA table_info(easy_votes)")}:
@@ -224,36 +232,58 @@ class PreferenceStore:
             conn.execute("INSERT OR REPLACE INTO easy_votes (song_hash,format,profile,choice,character) VALUES (?,?,?,?,?)",
                          (song_hash,fmt,profile,choice,character))
 
-    def easy_counts(self, fmt, exclude="", character=None):
+    def record_easy_section(self, preview, winner, character):
+        session = preview.session
+        if (character not in PREFERENCE_CHARACTER_LABELS or character == "unclassified"
+                or not session.voted or not session.song_hash or winner != session.winner
+                or not session.strengths or len(session.names) != 2):
+            return False
+        choice = "equal" if winner is None else ("original" if session.strengths[winner] == 0 else "proposal")
+        section = json.dumps(preview.section.windows, separators=(",", ":"))
+        with closing(self._open()) as conn, conn:
+            conn.execute("INSERT OR REPLACE INTO easy_section_votes VALUES (?,?,?,?,?,?)",
+                         (session.song_hash,session.format,section,preview.section.profile,choice,character))
+        return True
+
+    def _easy_rows(self, fmt, exclude="", character=None, include_sections=True):
         if not self.path.exists():
-            return {}
+            return []
         with closing(self._open()) as conn:
-            query = "SELECT profile,choice,count(*) FROM easy_votes WHERE format=? AND song_hash<>?"
+            suffix = " WHERE format=? AND song_hash<>?"
             args = (fmt,exclude)
             if character is not None:
-                query += " AND character=?"
+                suffix += " AND character=?"
                 args += (character,)
-            rows = conn.execute(query+" GROUP BY profile,choice",args).fetchall()
+            columns = "SELECT song_hash,character,profile,choice FROM "
+            rows = conn.execute(columns+"easy_votes"+suffix,args).fetchall()
+            if include_sections:
+                rows += conn.execute(columns+"easy_section_votes"+suffix,args).fetchall()
+        return rows
+
+    def easy_counts(self, fmt, exclude="", character=None, include_sections=True):
+        # One vote per song and exact profile, even across whole-song and
+        # section comparisons. Conflicting evidence is inconclusive.
+        groups = {}
+        for song,_,profile,choice in self._easy_rows(fmt,exclude,character,include_sections):
+            groups.setdefault((song,profile),set()).add(choice)
         counts = {}
-        for profile,choice,n in rows:
-            counts.setdefault(profile,Counter())[choice] = n
+        for (_,profile),choices in groups.items():
+            choice = next(iter(choices)) if len(choices)==1 else "equal"
+            counts.setdefault(profile,Counter())[choice] += 1
         return counts
 
     def easy_summary(self, fmt):
-        rows = []
-        if self.path.exists():
-            with closing(self._open()) as conn:
-                rows = conn.execute("SELECT character,profile,choice,count(*) FROM easy_votes WHERE format=? GROUP BY character,profile,choice",
-                                    (fmt,)).fetchall()
+        rows = self._easy_rows(fmt)
         groups = {}
-        for character,profile,choice,n in rows:
-            groups.setdefault(character,{}).setdefault(profile,Counter())[choice] = n
-        total = sum(r[3] for r in rows)
-        lines = [f"Automatik: {total} bewertete Dateien ({fmt.upper()}); Lernen ab drei verschiedenen Dateien je Klangcharakter und EQ-Profil."]
+        for song,character,profile,choice in rows:
+            groups.setdefault(character,{}).setdefault(profile,{}).setdefault(song,set()).add(choice)
+        total = len({r[0] for r in rows})
+        lines = [f"Automatik: {total} bewertete Dateien ({fmt.upper()}); Lernen ab drei verschiedenen Dateien je Klangcharakter und EQ-Profil. Abschnittsurteile zählen pro Datei und Profil nur einmal."]
         for character,profiles in sorted(groups.items()):
             lines.append(PREFERENCE_CHARACTER_LABELS.get(character,"Unbekannter Klangcharakter") + ":")
-            for profile,votes in sorted(profiles.items()):
-                lines.append(f"{preference_label(profile)}: Original {votes['original']}, Vorschlag {votes['proposal']}, gleich gut {votes['equal']}.")
+            for profile,songs in sorted(profiles.items()):
+                votes = Counter(next(iter(v)) if len(v)==1 else "equal" for v in songs.values())
+                lines.append(f"{preference_label(profile)}: Original {votes['original']}, Vorschlag {votes['proposal']}, gleich gut {votes['equal']} (inkl. widersprüchlicher Urteile).")
         return "\n".join(lines)
 
     def clear(self):
@@ -262,6 +292,7 @@ class PreferenceStore:
                 conn.execute("DELETE FROM votes")
                 conn.execute("DELETE FROM section_votes")
                 conn.execute("DELETE FROM easy_votes")
+                conn.execute("DELETE FROM easy_section_votes")
 
     def summary(self, fmt: str, adaptive=None) -> str:
         counts = self.counts(fmt)
