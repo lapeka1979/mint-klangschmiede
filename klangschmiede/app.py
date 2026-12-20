@@ -1075,12 +1075,14 @@ class Window(Gtk.ApplicationWindow):
                       margin_bottom=16, margin_start=16, margin_end=16)
         dialog.set_child(box)
         info = Gtk.Label(xalign=0, wrap=True, selectable=True)
-        box.append(info)
+        scroll = Gtk.ScrolledWindow(vexpand=True)
+        scroll.set_child(info)
+        box.append(scroll)
         def refresh():
             try:
-                info.set_text("Adaptive Blindbewertungen und Abschnittsentscheidungen werden lokal gespeichert. "
+                info.set_text("Adaptive Blindbewertungen, Abschnittsentscheidungen und Automatik-Hörurteile werden lokal gespeichert. "
                               "Keine Audiodateien oder Dateinamen. Ältere Bewertungen bleiben gespeichert; ab 2.7 werden hörbare Bandstärken aus bestätigten Zeitfenstern separat bewertet.\n\n" +
-                              "\n\n".join(self.preferences.summary(fmt) + "\n" + self.preferences.section_summary(fmt) for fmt in ("wav", "wav16", "flac", "mp3")))
+                              "\n\n".join(self.preferences.easy_summary(fmt) + "\n" + self.preferences.summary(fmt) + "\n" + self.preferences.section_summary(fmt) for fmt in ("wav", "wav16", "flac", "mp3")))
             except Exception as e:
                 info.set_text(f"Hörpräferenzen nicht lesbar: {e}")
         refresh()
@@ -1092,6 +1094,10 @@ class Window(Gtk.ApplicationWindow):
             if confirm.get_active():
                 try:
                     self.preferences.clear()
+                    if self.easy_page.batch:
+                        for item in self.easy_page.batch.items:
+                            item.rating = ""
+                        self.easy_page.rating_label.set_text("Hörbewertungen gelöscht. Neue Bewertungen sind möglich.")
                     confirm.set_active(False)
                     refresh()
                     self._refresh_preferences()

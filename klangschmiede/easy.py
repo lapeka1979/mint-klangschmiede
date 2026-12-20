@@ -9,12 +9,14 @@ import numpy as np
 
 from . import diagnostics, stems
 from .adaptive import AdaptiveResult, PEAK_ONLY, render_adaptive
-from .blind import LEVEL_TOLERANCE
+from .blind import LEVEL_TOLERANCE, fingerprint
 from .comparison import ORIGINAL, source_identity
 from .engine import Cancelled, EngineError, analyze, native_channels, _cancelled
 from .match import decode
 from .listening import beginner_report
 from .voiceguard import dominant_windows, unsafe_candidate
+from .personal import apply_preferences, vote_context, ListeningVote
+import sqlite3
 
 EASY_MAXIMUM = 20
 
@@ -138,6 +140,7 @@ class EasyResult:
     ai: StemDiagnosis | None = None
     ai_note: str = ""
     quality_note: str = ""
+    listening_vote: ListeningVote | None = None
 
     @property
     def comparison(self):
@@ -188,7 +191,7 @@ def protect_suggestion(result, ai):
     return result.reason
 
 
-def render_easy(src, fmt="wav", use_ai=False, progress=None):
+def render_easy(src, fmt="wav", use_ai=False, progress=None, preferences=None, learn=True):
     say = progress or (lambda m,f: None)
     identity = source_identity(src)
     result = None
@@ -206,11 +209,21 @@ def render_easy(src, fmt="wav", use_ai=False, progress=None):
                 raise
             except (EngineError,OSError,ValueError,MemoryError) as e:
                 note = f"KI-Spurdiagnose nicht verfügbar: {e} Normale Klangprüfung bleibt gültig."
+        digest, personal_note = None,""
+        if preferences is not None and result.recommended not in (None,PEAK_ONLY):
+            try:
+                digest = fingerprint(src)
+                if learn:
+                    personal_note = apply_preferences(result,preferences,digest)
+            except (OSError,sqlite3.Error,ValueError) as e:
+                personal_note = f"Hörprofil nicht verfügbar: {e}"
         name,msg = choose_suggestion(result)
         if not result.comparison.exports:
             msg = "Vorprüfung: keine gezielte Korrektur gefunden. Kein Master erzeugt; Original behalten."
         if guard_note:
             msg += " " + guard_note
+        if personal_note:
+            msg += " " + personal_note
         if _cancelled():
             raise Cancelled("Klangprüfung abgebrochen.")
         if source_identity(src)!=identity or result.comparison.source_identity!=identity:
@@ -224,7 +237,8 @@ def render_easy(src, fmt="wav", use_ai=False, progress=None):
             quality += f" {protected_by_mix} Varianten-Zeitfenster haben die strengere Prüfung nicht bestanden."
         if ai and ai.protected_windows:
             quality += f" Lokale KI: {len(ai.protected_windows)} Korrekturfenster mit überwiegender geschätzter Gesangsenergie im Zielband zusätzlich geschützt."
-        return EasyResult(result,name,msg,ai,note,quality)
+        vote = vote_context(result,name,digest) if digest else None
+        return EasyResult(result,name,msg,ai,note,quality,vote)
     except BaseException:
         if result:
             result.cleanup()

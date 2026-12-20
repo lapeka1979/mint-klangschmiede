@@ -6,6 +6,8 @@ from gi.repository import Gtk, Gdk
 from .comparison import ORIGINAL
 from .batch import unique_sources, render_batch, save_suggestions
 from .engine import Cancelled, EngineError
+from .personal import record_vote
+import sqlite3
 
 
 class EasyPage(Gtk.ScrolledWindow):
@@ -24,6 +26,7 @@ class EasyPage(Gtk.ScrolledWindow):
         self.ai_ready = False
         self.busy = False
         self.saving = False
+        self.played = set()
         root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL,spacing=18,
                        margin_top=26,margin_bottom=26,margin_start=24,margin_end=24,
                        width_request=320)
@@ -58,6 +61,16 @@ class EasyPage(Gtk.ScrolledWindow):
         self.install = Gtk.Button(label="KI einrichten (optional, ca. 1,2 GB)")
         self.install.connect("clicked",lambda *_:parent.on_install_stems(None))
         root.append(self.install)
+        learning = Gtk.Box(spacing=8)
+        self.learn = Gtk.CheckButton(label="Persönlichen Klang bevorzugen",active=True)
+        self.learn.set_hexpand(True)
+        self.learn.set_tooltip_text("Gespeicherte Hörurteile für neue Vorschläge berücksichtigen. Ausgeschaltet kannst du weiterhin bewusst bewerten.")
+        self.learn.connect("toggled",lambda *_:self._invalidate())
+        learning.append(self.learn)
+        self.preferences = Gtk.Button(label="Hörprofil …")
+        self.preferences.connect("clicked",parent.on_preferences)
+        learning.append(self.preferences)
+        root.append(learning)
         self.start = Gtk.Button(label="Songs automatisch prüfen")
         self.start.add_css_class("suggested-action")
         self.start.connect("clicked",self._start)
@@ -107,6 +120,18 @@ class EasyPage(Gtk.ScrolledWindow):
         root.append(self.listen)
         self.position = Gtk.Label(xalign=0,wrap=True)
         root.append(self.position)
+        self.rating_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL,spacing=6)
+        self.rating_label = Gtk.Label(label="Nach Anhören: Was klingt besser?",xalign=0,wrap=True)
+        self.rating_box.append(self.rating_label)
+        rating_buttons = Gtk.Box(spacing=6,homogeneous=True)
+        self.rating_buttons = []
+        for label,choice in (("Original","original"),("Vorschlag","proposal"),("Gleich gut","equal")):
+            button = Gtk.Button(label=label)
+            button.connect("clicked",lambda _b,c=choice:self._rate(c))
+            rating_buttons.append(button)
+            self.rating_buttons.append(button)
+        self.rating_box.append(rating_buttons)
+        root.append(self.rating_box)
         self.save = Gtk.Button(label="Vorschlag speichern")
         self.save.add_css_class("suggested-action")
         self.save.connect("clicked",self._save)
@@ -126,6 +151,13 @@ class EasyPage(Gtk.ScrolledWindow):
         has_batch = self.batch is not None and not self.busy
         self.pick.set_sensitive(not self.busy)
         self.format.set_sensitive(not self.busy)
+        self.learn.set_sensitive(not self.busy)
+        self.preferences.set_sensitive(not self.busy)
+        rating = bool(listen and self.result.listening_vote)
+        self.rating_box.set_visible(rating)
+        can_rate = rating and {ORIGINAL,self.result.suggestion} <= self.played
+        for button in self.rating_buttons:
+            button.set_sensitive(bool(can_rate))
         self.ai.set_sensitive(not self.busy and self.ai_ready)
         self.install.set_visible(not self.ai_ready)
         self.install.set_sensitive(not self.busy)
@@ -183,6 +215,7 @@ class EasyPage(Gtk.ScrolledWindow):
     def _clear_players(self):
         self.pause()
         self.players.clear()
+        self.played.clear()
         self.active = None
 
     def cleanup(self):
@@ -206,16 +239,16 @@ class EasyPage(Gtk.ScrolledWindow):
             return
         self._invalidate()
         self.message.set_text("Musik wird analysiert. Das kann einige Minuten dauern.")
-        self.parent_window._run_background(self._worker,tuple(self.sources),self.FORMATS[self.format.get_selected()],self.ai.get_active() and self.ai_ready)
+        self.parent_window._run_background(self._worker,tuple(self.sources),self.FORMATS[self.format.get_selected()],self.ai.get_active() and self.ai_ready,self.learn.get_active())
 
-    def _worker(self,sources,fmt,use_ai):
+    def _worker(self,sources,fmt,use_ai,learn):
         parent = self.parent_window
         batch = None
         def progress(msg,frac):
             parent._ui(parent.progress.set_text,msg)
             parent._ui(parent.progress.set_fraction,frac)
         try:
-            batch = render_batch(sources,fmt,use_ai,progress)
+            batch = render_batch(sources,fmt,use_ai,progress,preferences=parent.preferences,learn=learn)
             if parent.closing:
                 return
             parent._ui(self._ready,batch)
@@ -269,6 +302,7 @@ class EasyPage(Gtk.ScrolledWindow):
         self.source = item.source
         self.message.set_text(item.message + (f"\nSpeichern fehlgeschlagen: {item.save_error}" if item.save_error else "") +
                               (f"\nGespeichert: {item.saved_path}" if item.saved_path else ""))
+        self.rating_label.set_text(item.rating or "Nach Anhören: Was klingt besser? Bewertung wird nur lokal gespeichert.")
         self.quality_report.set_text(item.quality_note)
         self.quality_details.set_expanded(False)
         self.ai_report.set_text(item.ai_note)
@@ -286,6 +320,8 @@ class EasyPage(Gtk.ScrolledWindow):
     def _media_error(self,media,*_):
         if media.get_error() is not None:
             self.position.set_text("Wiedergabe fehlgeschlagen. Audio-Ausgabe prüfen.")
+            self.played = {n for n in self.played if self.players.get(n) is not media}
+            self._refresh()
 
     def _play(self,name):
         if self.busy or name not in self.players:
@@ -299,7 +335,22 @@ class EasyPage(Gtk.ScrolledWindow):
                 target.seek(ts)
         self.active = name
         target.play()
+        if target.get_error() is None:
+            self.played.add(name)
+        self._refresh()
         self.position.set_text("Original wird abgespielt." if name==ORIGINAL else "Vorschlag wird abgespielt.")
+
+    def _rate(self,choice):
+        item = self.result
+        if self.busy or not item or not item.listening_vote or not item.comparison or not {ORIGINAL,item.suggestion} <= self.played:
+            return
+        try:
+            record_vote(self.parent_window.preferences,item.listening_vote,item.source,choice)
+            name = {"original":"Original","proposal":"Vorschlag","equal":"Gleich gut"}[choice]
+            item.rating = f"Hörurteil gespeichert: {name}. Gilt für künftige Prüfungen."
+            self.rating_label.set_text(item.rating)
+        except (EngineError,OSError,sqlite3.Error) as e:
+            self.rating_label.set_text(f"Hörurteil nicht gespeichert: {e}")
 
     def _keep(self,*_):
         if self.busy or not self.result or not self.result.can_save:

@@ -149,6 +149,10 @@ class PreferenceStore:
                 song_hash TEXT NOT NULL, format TEXT NOT NULL, section TEXT NOT NULL,
                 profile TEXT NOT NULL, accepted INTEGER,
                 PRIMARY KEY(song_hash,format,section))""")
+            conn.execute("""CREATE TABLE IF NOT EXISTS easy_votes (
+                song_hash TEXT NOT NULL, format TEXT NOT NULL, profile TEXT NOT NULL,
+                choice TEXT NOT NULL CHECK(choice IN ('original','proposal','equal')),
+                PRIMARY KEY(song_hash,format))""")
         except BaseException:
             conn.close()
             raise
@@ -204,11 +208,44 @@ class PreferenceStore:
             return Counter(dict(conn.execute(
                 "SELECT strength, count(*) FROM votes WHERE format=? GROUP BY strength", (fmt + PREFERENCE_SCHEMA,))))
 
+    def record_easy(self, song_hash, fmt, profile, choice):
+        with closing(self._open()) as conn, conn:
+            conn.execute("INSERT OR REPLACE INTO easy_votes VALUES (?,?,?,?)",
+                         (song_hash,fmt,profile,choice))
+
+    def easy_counts(self, fmt, exclude=""):
+        if not self.path.exists():
+            return {}
+        with closing(self._open()) as conn:
+            rows = conn.execute("SELECT profile,choice,count(*) FROM easy_votes WHERE format=? AND song_hash<>? GROUP BY profile,choice",
+                                (fmt,exclude)).fetchall()
+        counts = {}
+        for profile,choice,n in rows:
+            counts.setdefault(profile,Counter())[choice] = n
+        return counts
+
+    def blind_counts_excluding(self, fmt, exclude):
+        if not self.path.exists():
+            return Counter()
+        with closing(self._open()) as conn:
+            return Counter(dict(conn.execute(
+                "SELECT strength,count(*) FROM votes WHERE format=? AND song_hash<>? GROUP BY strength",
+                (fmt+PREFERENCE_SCHEMA,exclude))))
+
+    def easy_summary(self, fmt):
+        rows = self.easy_counts(fmt)
+        n = sum(sum(v.values()) for v in rows.values())
+        lines = [f"Automatik: {n} bewertete Dateien ({fmt.upper()}); Lernen ab drei verschiedenen Dateien je Profil."]
+        for profile,votes in sorted(rows.items()):
+            lines.append(f"{preference_label(profile)}: Original {votes['original']}, Vorschlag {votes['proposal']}, gleich gut {votes['equal']}.")
+        return "\n".join(lines)
+
     def clear(self):
         if self.path.exists():
             with closing(self._open()) as conn, conn:
                 conn.execute("DELETE FROM votes")
                 conn.execute("DELETE FROM section_votes")
+                conn.execute("DELETE FROM easy_votes")
 
     def summary(self, fmt: str, adaptive=None) -> str:
         counts = self.counts(fmt)

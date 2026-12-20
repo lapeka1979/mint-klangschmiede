@@ -602,3 +602,31 @@ sind vorsichtige Heuristiken und nicht als Hör- oder Qualitätsgrenzen
 validiert. Eine unauffällige Messung beweist keinen natürlichen Gesang.
 Bei fehlender lokaler KI bleibt der normale Stimmbereich-Schutz aktiv.
 Der Experten-Assistent behält seine bisherigen Regeln.
+
+
+## Version 3.7 – Persönliches Hörprofil
+
+In der Automatik können nach dem Start beider gleich lauter Hörproben
+**Original**, **Vorschlag** oder **Gleich gut** bewertet werden. Es werden
+nur vollständig technisch bestätigte EQ-Profile bewertet, deren jeweilige
+Band-Stärke-Kombination im Hörfenster vorkommt; Pegelschutz allein zählt
+nicht. Bewerten und Speichern bleiben getrennt, auch beim Stapel-Export.
+
+Die SQLite-Datenbank speichert lokal SHA-256-Dateihash, Zielformat,
+Band-Stärke-Profil und Urteil. Je Datei und Format gilt das letzte Urteil;
+die aktuell geprüfte Datei zählt nicht als Lernbeleg. Bei mindestens drei
+anderen Dateien je exaktem Profil und mindestens zwei Dritteln gleicher
+Urteile kann die Automatik ein bereits bestätigtes Profil bevorzugen oder
+verwerfen. Gleiche Urteile zählen zum Nenner. Ältere Blindbewertungen
+können ein exakt passendes Profil stützen, sofern keine Automatik-Urteile
+für dieses Profil vorliegen; sie werden nicht als Ablehnung für andere
+Profile ausgelegt.
+
+Eine Alternative darf keine neuen Fenster oder höhere Einzelstärken als
+der ursprüngliche technisch geprüfte Vorschlag enthalten. Stimmenschutz,
+Dynamikschutz und Pegelangleichung gelten weiterhin. Bei Ablehnung ohne
+schonende Alternative bleibt Pegelschutz oder Original. Es werden keine
+weiteren Exporte erzeugt. Das Hörprofil kann vor der Prüfung deaktiviert
+und unter Hörprofil vollständig gelöscht werden. Es ist eine lokale
+statistische Präferenzregel, kein trainiertes KI-Modell und keine
+Klanggarantie.

@@ -1,5 +1,12 @@
 # Änderungsprotokoll
 
+## 3.7.0 – Persönliches Hörprofil für die Automatik
+
+- Nach einem gleich lauten A/B-Vergleich bewusst Original, Vorschlag oder Gleich gut bewerten; getrennt vom Speichern, keine automatischen Stimmen.
+- Lokal je Dateiinhalt und Zielformat nur das letzte Urteil speichern, keine Audioinhalte oder Dateinamen.
+- Ab drei anderen Dateien und zwei Dritteln Übereinstimmung bestätigte gleich starke oder schwächere Teilpläne bevorzugen; häufig abgelehnte Profile vermeiden. Frühere Blindtests können nur exakt passende Profile positiv stützen.
+- Schutzregeln bleiben aktiv; kein zusätzlicher Export und kein ungeprüfter Effekt. Hörprofil ausschaltbar und löschbar.
+
 ## 3.6.0 – Vorsichtiger Stimmenschutz
 
 - In der Einsteigerautomatik jedes markierte EQ-Zeitfenster zusätzlich auf Verluste in stimmentypischen Mitten, Präsenz und Höhen prüfen.

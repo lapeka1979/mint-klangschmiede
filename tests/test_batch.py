@@ -148,3 +148,24 @@ class BatchTest(unittest.TestCase):
         self.assertTrue(batch.cancelled)
         render.assert_not_called()
         self.assertTrue(all(i.status=='waiting' for i in batch.items))
+
+    def test_preference_context_survives_compaction_and_bulk_save_does_not_vote(self):
+        from klangschmiede.personal import ListeningVote
+        from klangschmiede.blind import PreferenceStore
+        store=PreferenceStore(self.root/"prefs.sqlite")
+        vote=ListeningVote("digest","wav","tame_highs=10","high",source_identity(self.files[0]))
+        def render(source,fmt,ai,cb,preferences=None,learn=True):
+            self.assertIs(preferences,store)
+            self.assertFalse(learn)
+            result=self.fake(source,fmt,ai,cb)
+            result.listening_vote=vote
+            return result
+        with patch("klangschmiede.batch.render_easy",side_effect=render):
+            batch=render_batch(self.files[:1],preferences=store,learn=False)
+        try:
+            self.assertEqual(batch.items[0].listening_vote,vote)
+            save_suggestions(batch,str(self.root/"out"))
+            self.assertEqual(batch.items[0].status,"saved")
+            self.assertFalse(store.easy_counts("wav"))
+        finally:
+            batch.cleanup()

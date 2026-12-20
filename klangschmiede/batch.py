@@ -10,6 +10,7 @@ import time
 
 from .comparison import Comparison, ORIGINAL, save_variant, source_identity
 from .easy import render_easy
+from .personal import ListeningVote
 from .engine import AUDIO_EXT, Cancelled, EngineError, _cancelled
 
 
@@ -42,6 +43,8 @@ class BatchItem:
     saved_path: Path | None = None
     save_error: str = ""
     quality_note: str = ""
+    listening_vote: ListeningVote | None = None
+    rating: str = ""
 
     @property
     def can_save(self):
@@ -133,7 +136,8 @@ def compact_result(result):
                 shutil.move(str(src),dest)
             exports[name] = dest
         compact = replace(pv,folder=str(folder),clips=clips,exports=exports)
-        return BatchItem(pv.source,"suggested" if name else "original",result.message,compact,name,result.ai_note,quality_note=getattr(result,"quality_note",""))
+        return BatchItem(pv.source,"suggested" if name else "original",result.message,compact,name,result.ai_note,quality_note=getattr(result,"quality_note",""),
+                         listening_vote=getattr(result,"listening_vote",None))
     except BaseException:
         shutil.rmtree(folder,ignore_errors=True)
         raise
@@ -141,7 +145,7 @@ def compact_result(result):
         result.cleanup()
 
 
-def render_batch(sources,fmt="wav",use_ai=False,progress=None):
+def render_batch(sources,fmt="wav",use_ai=False,progress=None,preferences=None,learn=True):
     """One song at a time; errors isolated; cancellation retains completed rows."""
     say = progress or (lambda m,f:None)
     items = [BatchItem(src) for src in unique_sources(sources)]
@@ -171,7 +175,8 @@ def render_batch(sources,fmt="wav",use_ai=False,progress=None):
                 say(f"{i+1}/{total} · {Path(item.source).name}: {msg}{suffix}",(i+last)/total)
             report("wird geprüft",0.)
             try:
-                result = render_easy(item.source,fmt,use_ai,report)
+                result = (render_easy(item.source,fmt,use_ai,report,preferences=preferences,learn=learn)
+                          if preferences is not None else render_easy(item.source,fmt,use_ai,report))
                 if _cancelled():
                     result.cleanup()
                     raise Cancelled("Abgebrochen")
