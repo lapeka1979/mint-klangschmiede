@@ -86,6 +86,7 @@ class EasyPage(Gtk.ScrolledWindow):
         root.append(self.save_all)
         self.ai_report = Gtk.Label(xalign=0,wrap=True)
         self.ai_report.set_visible(False)
+        self.ai_report.set_selectable(True)
         self.ai_report.set_max_width_chars(64)
         root.append(self.ai_report)
         self.quality_report = Gtk.Label(xalign=0,wrap=True,selectable=True)

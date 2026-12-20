@@ -1,5 +1,11 @@
 # Änderungsprotokoll
 
+## 3.5.0 – KI-Hörhinweise mit Zeitposition
+
+- Kurze breit- und schmalbandige Höhenereignisse im Original mit derselben Messform in getrennten Demucs-Spuren vergleichen.
+- Verständliche Gruppen für Gesang, Begleitung, beide oder keine eindeutig passende Spur; bis zu drei konkrete Hörstellen je Gruppe.
+- Bei nicht ausreichend messbaren Spuren keine Zuordnung; fehlende Übereinstimmung ist kein Nachweis eines sauberen Signals. Automatik, Master und Qualitätsgrenzen bleiben unabhängig von der KI.
+
 ## 3.4.0 – Automatischer Klangcharakter
 
 - Rhythmische Regelmäßigkeit aus vorhandenen kurzen Energie-Messfenstern ableiten; nur bei übereinstimmenden Abschnitten einen ungefähren Puls anzeigen.

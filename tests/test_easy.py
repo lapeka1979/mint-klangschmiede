@@ -60,6 +60,23 @@ class EasyTest(unittest.TestCase):
                 render_easy(str(self.src),use_ai=True)
         self.assertEqual(self.src.read_bytes(),b'original')
 
+    def test_successful_ai_only_adds_report(self):
+        from klangschmiede.diagnostics import Diagnosis, ListeningHint
+        from klangschmiede.easy import StemDiagnosis
+        event = ListeningHint("tonal_high",2.,2.3,10.,.8)
+        original = Diagnosis(10,[],10,10,hints=[event],short_supported=True)
+        other = Diagnosis(10,[],10,10,short_supported=True)
+        self.adaptive.diagnosis = original
+        with patch('klangschmiede.easy.render_adaptive',return_value=self.adaptive), \
+             patch('klangschmiede.easy.analyze',return_value=Analysis(-16,-3,8)), \
+             patch('klangschmiede.easy.inspect_stems',return_value=StemDiagnosis(original,other,-30)):
+            baseline = render_easy(str(self.src))
+            with_ai = render_easy(str(self.src),use_ai=True)
+        self.assertEqual(baseline.suggestion,with_ai.suggestion)
+        self.assertIs(baseline.comparison,with_ai.comparison)
+        self.assertIn("Nur in der Gesangsspur wiedergefunden",with_ai.ai_note)
+        self.assertEqual(self.src.read_bytes(),b'original')
+
     def test_stem_diagnosis_reconstructs_raw_mix_and_rejects_bad_sum(self):
         sr=44100
         t=np.arange(sr*4)/sr
@@ -91,3 +108,28 @@ class EasyTest(unittest.TestCase):
                 inspect_stems(str(self.src))
         self.assertFalse(work[-1].exists())
         self.assertEqual(self.src.read_bytes(),original)
+
+
+class StemListeningReportTest(unittest.TestCase):
+    def test_only_same_kind_and_sufficient_overlap(self):
+        from klangschmiede.diagnostics import Diagnosis, ListeningHint
+        from klangschmiede.easy import StemDiagnosis
+        def h(kind, start, end):
+            return ListeningHint(kind,start,end,10,.5)
+        def report(*hints, supported=True):
+            return Diagnosis(40,[],30,10,hints=list(hints),short_supported=supported)
+        broad, tonal = "broad_high", "tonal_high"
+        original = report(h(broad,2,2.4),h(tonal,8,8.4),h(broad,15,15.4),h(tonal,20,20.4))
+        vocal = report(h(broad,2,2.3),h(broad,15,15.4),h(broad,8,8.4),h(tonal,20.35,20.5))
+        backing = report(h(tonal,8,8.4),h(broad,15.1,15.4),h(broad,20,20.4),h(broad,30,30.4))
+        text = StemDiagnosis(vocal,backing,-30).text(original)
+        self.assertIn("Nur in der Gesangsspur wiedergefunden: 1; z. B. 0:02,0",text)
+        self.assertIn("Nur in der Begleitung wiedergefunden: 1; z. B. 0:08,0",text)
+        self.assertIn("In beiden Spuren wiedergefunden: 1; z. B. 0:15,0",text)
+        self.assertIn("In keiner Spur eindeutig wiedergefunden: 1; z. B. 0:20,0",text)
+        self.assertNotIn("0:30",text)
+        self.assertIn("keine bestätigten Fehler",text)
+        self.assertNotIn("wiedergefunden",StemDiagnosis(vocal,report(supported=False),-30).text(original))
+        self.assertIn("keine Zuordnung",StemDiagnosis(vocal,report(supported=False),-30).text(original))
+        self.assertIn("keine kurzen Höhenmuster",StemDiagnosis(vocal,backing,-30).text(report()))
+        self.assertIn("nicht zuverlässig messbar",StemDiagnosis(vocal,backing,-30).text(None))

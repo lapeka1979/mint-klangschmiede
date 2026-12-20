@@ -563,3 +563,18 @@ Pegelschutz und bestehende Qualitätsprüfung jedes Kandidaten bleiben erhalten.
 Der Experten-Assistent behält seine manuell eingestellte Prüfgrenze.
 Eine geringere Prüfgrenze kann dazu führen, dass ein sonst möglicher
 stärkerer Korrekturkandidat bewusst nicht erzeugt wird.
+
+
+## Version 3.5 – Zeitbezogene KI-Hörhinweise
+
+Die optionale lokale Demucs-Diagnose vergleicht kurze helle Impulse und
+schmalbandige helle Töne, die bereits im Original gemessen wurden, mit
+denselben Mustern in der Gesangsspur und der Begleitung. Ein Treffer
+benötigt mindestens die halbe Dauer des Originalereignisses als zeitliche
+Überschneidung. Der Bericht gruppiert die Treffer und nennt bis zu drei
+Hörbeispiele pro Gruppe. Bei zu wenig messbarem Signal erfolgt keine
+Zuordnung. Die Treffer belegen weder eine Ursache noch einen KI-Fehler;
+auch Trennartefakte und Übersprechen können eine Rolle spielen. Keine
+Übereinstimmung bedeutet nicht, dass eine Spur fehlerfrei klingt. Die
+Mastering-Empfehlung wird unabhängig davon berechnet und keine getrennte
+Spur in den Automatik-Master gemischt.

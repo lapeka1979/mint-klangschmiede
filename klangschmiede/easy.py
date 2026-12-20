@@ -24,20 +24,57 @@ class StemDiagnosis:
     backing: diagnostics.Diagnosis
     residual_db: float
 
-    def text(self, windows=()):
-        def count(report):
-            return sum(h.kind == "broad_high" for h in report.hints)
-        spans = [(a,b) for k,a,b in windows if k=="tame_highs"]
-        def overlap(report):
-            events = [(h.start,h.end) for h in report.hints]
-            events += [(r.start,r.end) for r in report.regions if r.band=="tame_highs"]
-            return sum(any(min(b,d)-max(a,c) >= .05-1e-6 for c,d in events) for a,b in spans)
-        context = (f"In den {len(spans)} vorgeschlagenen Höhenfenstern liegen passende Messereignisse "
-                   f"in {overlap(self.vocals)} Gesangs- und {overlap(self.backing)} Instrumentalfenstern. " if spans else "")
-        return (f"Lokale KI: getrennte Gesangs- und Instrumentalspuren untersucht. "
-                f"Gesangsspur: {count(self.vocals)}, Begleitung: {count(self.backing)} kurze Höhenereignisse. "
-                + context + "Das sind keine bestätigten Fehler; die Spuren können Übersprechen oder Trennartefakte enthalten. "
-                "Die KI-Spuren werden nicht in den Master gemischt.")
+    def text(self, original: diagnostics.Diagnosis | None = None):
+        """Compare like-for-like events in the original and separated tracks.
+
+        Absence of a matching hint is not evidence that a source is clean.
+        Demucs can distribute a sound between tracks or introduce artifacts.
+        """
+        lines = ["Lokale KI: Gesang und Begleitung getrennt untersucht."]
+        if original is None or not original.short_supported:
+            lines.append("Kurze Höhenmuster im Original nicht zuverlässig messbar.")
+        elif not original.hints:
+            lines.append("Im Original keine kurzen Höhenmuster nach der Messschwelle erkannt.")
+        elif not self.vocals.short_supported or not self.backing.short_supported:
+            lines.append("Zu wenig messbares Signal in mindestens einer KI-Spur; keine Zuordnung.")
+        else:
+            labels = {"vocals": "Nur in der Gesangsspur wiedergefunden",
+                      "backing": "Nur in der Begleitung wiedergefunden",
+                      "both": "In beiden Spuren wiedergefunden",
+                      "neither": "In keiner Spur eindeutig wiedergefunden"}
+            kinds = {"broad_high": "helle Impulse", "tonal_high": "schmale helle Töne"}
+            groups = {key: [] for key in labels}
+            for event in sorted(original.hints, key=lambda h: h.start):
+                if event.kind not in kinds or event.end <= event.start:
+                    continue
+                def matches(report):
+                    # Same spectral pattern and at least half the original
+                    # event, not just a neighbouring drum hit.
+                    return any(h.kind == event.kind and
+                               min(event.end, h.end)-max(event.start, h.start)
+                               >= .5*(event.end-event.start)-1e-6
+                               for h in report.hints)
+                v, b = matches(self.vocals), matches(self.backing)
+                key = "both" if v and b else "vocals" if v else "backing" if b else "neither"
+                groups[key].append(event)
+            for key, events in groups.items():
+                if events:
+                    examples = []
+                    for h in events:
+                        if not examples or h.start-examples[-1].start >= 1:
+                            examples.append(h)
+                        if len(examples) == 3:
+                            break
+                    def timestamp(t):
+                        minutes, tenths = divmod(round(t*10), 600)
+                        return f"{minutes}:{tenths//10:02d},{tenths%10}"
+                    times = ", ".join(f"{timestamp(h.start)} ({kinds[h.kind]})" for h in examples)
+                    lines.append(f"{labels[key]}: {len(events)}; z. B. {times}.")
+        lines.append("Hörhinweise, keine bestätigten Fehler oder eindeutige Ursachen. "
+                     "KI-Spuren können Übersprechen oder Trennartefakte enthalten. "
+                     "Eine fehlende Übereinstimmung bedeutet nicht, dass die Spur fehlerfrei ist. "
+                     "Die KI-Spuren werden nicht in den Master gemischt.")
+        return "\n\n".join(lines)
 
 
 def inspect_stems(src, progress=None):
@@ -141,8 +178,7 @@ def render_easy(src, fmt="wav", use_ai=False, progress=None):
         if use_ai:
             try:
                 ai = inspect_stems(src,lambda m,f:say(m,.70+.28*f))
-                candidate = next((c for c in result.candidates if c.name==name),None)
-                note = ai.text(candidate.window_strengths if candidate else ())
+                note = ai.text(getattr(result,"diagnosis",None))
             except Cancelled:
                 raise
             except (EngineError,OSError,ValueError,MemoryError) as e:
