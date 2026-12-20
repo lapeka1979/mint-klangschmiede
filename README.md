@@ -693,3 +693,32 @@ veränderte Datei oder fehlerhafte Kopie sperren den Vorschlag; andere
 Stapelpositionen bleiben unabhängig. Kein automatischer Export. Es wird
 kein weiterer Filter und keine weitere Audioanalyse gestartet.
 Der manuelle Experten- und CLI-Vergleich bleibt davon unberührt.
+
+
+## Version 4.1 – Automatik systematisch prüfen
+
+Der lokale Benchmark führt die echte Automatik mit deaktiviertem Lernen und
+ohne KI-Spurtrennung aus. Es werden weder Originale verändert noch Master
+dauerhaft exportiert. Bei einem Vorschlag wird der komplette geprüfte Master
+in einem temporären Ordner gespeichert und bytegenau verifiziert.
+
+Im Repository ausführen:
+
+```bash
+python3 -m klangschmiede.benchmark --synthetic > messwerte.json
+python3 -m klangschmiede.benchmark "song1.wav" "song2.mp3" > eigene-messwerte.json
+python3 -m klangschmiede.benchmark --format mp3 "song1.wav" > mp3-messwerte.json
+```
+
+Der JSON-Bericht enthält Dateinamen, messbaren Klangcharakter, Pegel,
+Vorschlag, Intensität, Abschlusskontrolle und etwaige Testfehler. Keine
+Musikdateien oder Prüfsummen werden im Bericht gespeichert. Der Exitcode
+ist 1, wenn eine Prüfung fehlschlägt. Ein bewusst unverändertes Original
+oder aus Sicherheitsgründen gesperrter Vorschlag ist bei eigenen Songs
+nicht automatisch ein Fehler.
+
+Die sieben künstlichen Signale decken kontrollierte rhythmische, dynamische
+und gleichförmige Eigenschaften, lokale Höhenabweichungen, Spitzenpegel und
+Stille ab. Sie sind keine Musikgenres und kein subjektiver Hörtest. Für
+Disco Polo, Techno und andere Stile sind zusätzliche echte Aufnahmen und
+bewusste Hörurteile nötig. Die Filter und Erkennungsschwellen bleiben gleich.

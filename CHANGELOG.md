@@ -1,5 +1,12 @@
 # Änderungsprotokoll
 
+## 4.1.0 – Reproduzierbarer Automatik-Benchmark
+
+- Lokales Prüfwerkzeug für unterschiedliche messbare Klangcharaktere und eigene Audiodateien.
+- Sieben deterministische Testsignale: Rhythmus, Dynamik, dunkle/helle Dauerklänge, gezielte Höhenbetonung, Spitzenpegel und Stille.
+- Durchläuft die echte Automatik einschließlich Abschlusskontrolle, verifiziert temporäre Exporte und Originalintegrität. JSON-Protokoll; keine dauerhaften Audioexporte, keine Hörprofiländerungen.
+- Keine Änderung der Mastering-Filter oder Erkennungsschwellen.
+
 ## 4.0.0 – Abschlusskontrolle der Automatik
 
 - Gesamtsong-Bericht wird vor dem Speichern erneut ausgewertet: vollständiger Zeitbereich, Pegel, Dynamik, Frequenzanteile und Stereo. Fehlende Messungen und Auffälligkeiten sperren den Vorschlag.
