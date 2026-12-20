@@ -447,6 +447,34 @@ class Window(Gtk.ApplicationWindow):
         self.preset.connect("notify::selected", self.on_preset)
         self.on_preset()
         self.load_settings()
+        from .easy_ui import EasyPage
+        self.set_child(None)
+        self.mode_stack = Gtk.Stack(hhomogeneous=False,vhomogeneous=False)
+        self.mode_stack.add_named(outer,"expert")
+        self.easy_page = EasyPage(self)
+        self.mode_stack.add_named(self.easy_page,"easy")
+        self.mode_stack.set_visible_child_name("easy")
+        self.set_child(self.mode_stack)
+        self.expert_toggle = Gtk.ToggleButton(label="Expertenmodus")
+        self.expert_toggle.connect("toggled",self._mode_changed)
+        header.pack_start(self.expert_toggle)
+        self.easy_page.set_ai_ready(self.stems_ready)
+
+    def _mode_changed(self,button):
+        if button.get_active():
+            self.easy_page.pause()
+            if self.easy_page.source:
+                self.add_files([self.easy_page.source])
+                if self.easy_page.source in self.files:
+                    self.listbox.select_row(self.listbox.get_row_at_index(self.files.index(self.easy_page.source)))
+            self.mode_stack.set_visible_child_name("expert")
+            button.set_label("Zur Automatik")
+        else:
+            for media in self.players.values():
+                media.pause()
+            self.play.set_icon_name("media-playback-start-symbolic")
+            self.mode_stack.set_visible_child_name("easy")
+            button.set_label("Expertenmodus")
 
     # ---------------------------------------------------------------- helpers
     @staticmethod
@@ -1345,6 +1373,8 @@ class Window(Gtk.ApplicationWindow):
         self.stems_install.set_visible(not ready)
         self.stems_controls.set_sensitive(ready and self.cb_stems.get_active())
         self.stems_state.set_text("bereit" if ready else "nicht installiert")
+        if hasattr(self,"easy_page"):
+            self.easy_page.set_ai_ready(ready)
 
     def on_install_stems(self, _b) -> None:
         if self.busy:
@@ -1360,16 +1390,23 @@ class Window(Gtk.ApplicationWindow):
             stems.install(lambda m, f: (self._ui(self.progress.set_text, m),
                                         self._ui(self.progress.set_fraction, f)),
                           lambda line: self._ui(self.write, "   " + line))
+            self._ui(self.easy_page.message.set_text,"KI eingerichtet. Optional aktivieren und Song prüfen.")
             self._ui(self.write, "✔ Profi-Modus installiert. Das KI-Modell (ca. 80 MB) wird beim "
                                  "ersten Einsatz einmalig geladen.")
             self._ui(self._stems_state, True)
-            self._ui(self.cb_stems.set_active, True)
+            self._ui(self._activate_expert_stems)
         except Cancelled:
             self._ui(self.write, "Installation abgebrochen.")
-        except EngineError as e:
+            self._ui(self.easy_page.message.set_text,"KI-Installation abgebrochen. Die Automatik funktioniert auch ohne KI.")
+        except (EngineError,OSError,ValueError) as e:
             self._ui(self.write, f"✘ {e}")
+            self._ui(self.easy_page.message.set_text,f"KI-Installation fehlgeschlagen: {e} Die Automatik funktioniert auch ohne KI.")
         self._ui(self.stems_install.set_sensitive, True)
         self._ui(self._finish, "Bereit")
+
+    def _activate_expert_stems(self):
+        if self.expert_toggle.get_active():
+            self.cb_stems.set_active(True)
 
     # ------------------------------------------------------ ordner überwachen
     def on_pick_watch(self, _b) -> None:
@@ -1410,7 +1447,7 @@ class Window(Gtk.ApplicationWindow):
         if self.watcher is None:
             return False  # Timer beenden
         self.watch_queue += [f for f in self.watcher.poll() if f not in self.watch_queue]
-        if self.watch_queue and not self.busy and not self.blind_window:
+        if self.watch_queue and not self.busy and not self.blind_window and self.expert_toggle.get_active():
             files, self.watch_queue = self.watch_queue, []
             self.write("Neue Songs gefunden: " + ", ".join(Path(f).name for f in files))
             settings = self.current_settings()
@@ -1485,6 +1522,7 @@ class Window(Gtk.ApplicationWindow):
     def on_close(self, *_args) -> bool:
         self.closing = True
         self.cancel_event.set()
+        self.easy_page.cleanup()
         self.save_settings()
         if self.blind_window:
             self.blind_window.close()
@@ -1497,6 +1535,8 @@ class Window(Gtk.ApplicationWindow):
     def _run_background(self, func, *args) -> None:
         self.busy = True
         self.cancel_event.clear()
+        self.easy_page.set_busy(True)
+        self.expert_toggle.set_sensitive(False)
         self.start.set_sensitive(False)
         self.compare_build.set_sensitive(False)
         self.adaptive_build.set_sensitive(False)
@@ -1524,6 +1564,8 @@ class Window(Gtk.ApplicationWindow):
 
     def _finish(self, text: str) -> None:
         self.busy = False
+        self.easy_page.set_busy(False)
+        self.expert_toggle.set_sensitive(True)
         self.start.set_sensitive(True)
         self.cancel.set_sensitive(False)
         self.pv_build.set_sensitive(True)

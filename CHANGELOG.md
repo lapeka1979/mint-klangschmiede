@@ -1,5 +1,11 @@
 # Änderungsprotokoll
 
+## 3.0.0 – Automatik für Einsteiger
+
+- Einfache Standardansicht: einen Song wählen, sanft prüfen, Original und Vorschlag hören, ausdrücklich speichern oder Original behalten. Alle bisherigen Bedienelemente im Expertenmodus.
+- Automatik nutzt den geprüften adaptiven Assistenten bis 20 %, überprüft tatsächliche Ausschnittslautheit (0,3 LU), bietet nur vollständig bestätigte Vorschläge an.
+- Optionale lokale Demucs-Diagnose von Gesang und Begleitung, mit Kontrolle der Spurensumme; keine KI-Spur wird in den Master gemischt. Bei Fehler bleibt die normale Prüfung verfügbar.
+
 ## 2.9.0 – Differenzierte Klangdiagnose
 
 - Zusätzliche 50-ms-Analyse für wiederkehrende kurze breitbandige Höhenimpulse und schmalbandige Höhenbetonungen; keine Zuordnung zu Stimmen oder KI-Artefakten.

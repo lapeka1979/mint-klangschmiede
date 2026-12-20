@@ -19,6 +19,12 @@ result = {"ok": False}
 def start():
     win = app.props.active_window
     win.set_default_size(1180, 800)
+    assert win.mode_stack.get_visible_child_name() == "easy"
+    assert not win.easy_page.start.get_sensitive()
+    assert win.easy_page._chosen([song])
+    assert win.easy_page.start.get_sensitive()
+    win.expert_toggle.set_active(True)
+    assert win.mode_stack.get_visible_child_name() == "expert"
     from klangschmiede.engine import PRESETS
     names = list(PRESETS)
     win.preset.set_selected(names.index("Laut (−10 LUFS)"))

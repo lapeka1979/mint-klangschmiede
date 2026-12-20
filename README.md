@@ -426,3 +426,36 @@ verteilte Beispiele (mindestens fünf Sekunden Abstand), geordnet nach Zeit.
 Die Gesamtzahl ist keine Fehleranzahl. Im Diagnosefenster können alle kurzen
 Messereignisse eingeblendet und für die nächste reguläre Vorschau bzw. den
 Variantenvergleich ausgewählt werden.
+
+## Version 3.0 – Automatik für Einsteiger
+
+Beim Programmstart erscheint die einfache Ansicht **Automatik**. Die bisherigen
+Einstellungen bleiben im **Expertenmodus** über den Kopfzeilenknopf erreichbar.
+
+1. Song auswählen oder hineinziehen.
+2. **Klang automatisch prüfen**: Die Software testet sanfte Korrekturen bis 20 %
+   mit den bisherigen globalen und lokalen Qualitätsprüfungen. Kein manuelles
+   Einstellen von EQ, Kompression oder Stereobreite nötig.
+3. Original und vorgeschlagenen Master aus demselben Ausschnitt anhören. Nur bei
+   tatsächlich überprüfter Lautheitsangleichung (höchstens 0,3 LU) und vollständig
+   bestätigter Korrektur erscheint ein speicherbarer Vorschlag.
+4. **Vorschlag speichern** oder **Original behalten**. Die Originaldatei wird
+   nie überschrieben. Ohne ausreichend sichere Korrektur bleibt nur das Original.
+
+Standard-Ausgabeformat ist WAV (24 Bit). MP3, FLAC oder WAV (16 Bit) sind wählbar.
+Die vorhandene Ordnerüberwachung arbeitet nur im Expertenmodus, damit die
+Einsteigeransicht nicht unerwartet Stapelbearbeitungen startet.
+
+### Optionale lokale KI
+
+Demucs und PyTorch können mit dem vorhandenen Installationsweg ausdrücklich
+installiert werden. Installation und erster Modellabruf benötigen Internet;
+Audiodaten werden für die Trennung lokal verarbeitet. Ist die KI verfügbar,
+kann die zusätzliche Spurdiagnose aktiviert werden. Sie untersucht den geschätzten
+Gesang und die Summe der drei Instrumentalspuren separat. Die zeitliche Länge
+und die Spurensumme gegen das dekodierte Original werden geprüft; bei mehr als
+−15 dB relativem Rekonstruktionsfehler werden die Hinweise verworfen. Auch eine
+gute Spurensumme beweist keine saubere Trennung. Die KI liefert zusätzliche
+Hörhinweise, nicht automatisch eine andere Klangbearbeitung. Kein Remix der
+KI-Spuren, kein Upload, kein automatisches Speichern. Bei fehlender KI oder einem
+Trennfehler funktioniert die normale Automatik weiter.
