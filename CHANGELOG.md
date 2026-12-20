@@ -1,5 +1,11 @@
 # Änderungsprotokoll
 
+## 3.2.0 – Schnellere Automatik
+
+- Bei messbar ausreichend aktivem Song ohne EQ-Kandidat und mit ausreichender Spitzenreserve nur Original-Hörprobe erzeugen; keine vollständige Format-Referenz. MP3 und mögliche Korrekturkandidaten bleiben in der vollständigen Prüfung.
+- Abgeschlossene Klangdiagnosen anhand SHA-256 im Arbeitsspeicher wiederverwenden (maximal 16, keine Audiodaten; keine Speicherung über Programmneustart). Änderungen und Abbruch verhindern die Übernahme.
+- Grobe Restzeit bei mehreren Songs nach der ersten erfolgreichen Prüfung, anhand tatsächlich gemessener Bearbeitungsdauer.
+
 ## 3.1.0 – Automatische Song-Warteschlange
 
 - Mehrere Dateien in der Automatik auswählen, doppelte Dateien überspringen, nacheinander einzeln prüfen.

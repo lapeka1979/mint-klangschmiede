@@ -5,6 +5,8 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 import shutil
 import tempfile
+import math
+import time
 
 from .comparison import Comparison, ORIGINAL, save_variant, source_identity
 from .easy import render_easy
@@ -146,16 +148,26 @@ def render_batch(sources,fmt="wav",use_ai=False,progress=None):
     total = len(items)
     if not total:
         raise EngineError("Keine Audiodateien ausgewählt.")
+    completed_times = []
     try:
         for i,item in enumerate(items):
             if _cancelled():
                 batch.cancelled = True
                 break
             last = 0.
+            started = time.monotonic()
             def report(msg,f):
                 nonlocal last
                 last = max(last,min(1.,max(0.,f)))
-                say(f"{i+1}/{total} · {Path(item.source).name}: {msg}",(i+last)/total)
+                suffix = ""
+                if completed_times and i+last < total:
+                    average = sum(completed_times)/len(completed_times)
+                    estimate = average*(total-i-1)
+                    if last < 1.:
+                        estimate += max(0., average-(time.monotonic()-started))
+                    if estimate > 0:
+                        suffix = f" · noch ca. {max(1,math.ceil(estimate/60))} Min."
+                say(f"{i+1}/{total} · {Path(item.source).name}: {msg}{suffix}",(i+last)/total)
             report("wird geprüft",0.)
             try:
                 result = render_easy(item.source,fmt,use_ai,report)
@@ -170,6 +182,8 @@ def render_batch(sources,fmt="wav",use_ai=False,progress=None):
                 item.status = "error"
                 item.message = f"Klangprüfung fehlgeschlagen: {exc}"
             report("fertig",1.)
+            if items[i].status in ("suggested","original"):
+                completed_times.append(time.monotonic()-started)
         return batch
     except BaseException:
         batch.cleanup()

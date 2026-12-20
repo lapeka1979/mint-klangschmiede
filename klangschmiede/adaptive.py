@@ -7,10 +7,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
 from typing import Callable
+import math
 
 from . import diagnostics
-from .comparison import Comparison, ORIGINAL, render_comparison, source_identity
-from .engine import Cancelled, EngineError, PRESETS, duration
+from .comparison import Comparison, ORIGINAL, render_comparison, source_identity, original_preview
+from .engine import Cancelled, EngineError, PRESETS, duration, FORMAT_ARGS, _cancelled
 from .quality import signature, window_signatures, compare_signatures
 
 BASELINE = "0 % · Originalgetreu"
@@ -88,10 +89,11 @@ def intensities(maximum: int) -> list[int]:
     return sorted({min(maximum, p) for p in (10, 20, 35, maximum)})
 
 
-def build_candidates(path: str, fmt: str, maximum: int):
+def build_candidates(path: str, fmt: str, maximum: int, diagnosis=None):
     """Analyse einmalig; je Zielband getrennte Kandidaten mit variierter Stärke."""
     strengths = intensities(maximum)
-    diagnosis = diagnostics.inspect(path)
+    if diagnosis is None:
+        diagnosis = diagnostics.inspect(path)
     regions = diagnosis.correction_regions()
     enabled = list(regions)
     before = diagnosis.level
@@ -405,13 +407,40 @@ def planned_settings(variants, plan):
 
 def render_adaptive(path: str, fmt: str = "wav", maximum: int = 35, start_fraction: float = 0.4,
                     seconds: float = 30, level_match: bool = True,
-                    progress: Callable[[str, float], None] | None = None) -> AdaptiveResult:
+                    progress: Callable[[str, float], None] | None = None,
+                    fast_original: bool = False) -> AdaptiveResult:
     say = progress or (lambda msg, frac: None)
     identity = source_identity(path)
     say("Adaptiver Assistent: Original wird analysiert", 0.0)
-    variants, values, enabled, notes = build_candidates(path, fmt, maximum)
+    if fmt not in FORMAT_ARGS:
+        raise EngineError("Unbekanntes Ausgabeformat.")
+    diagnosis = None
+    if fast_original:
+        diagnosis, reused = diagnostics.cached_inspect(path)
+        if reused:
+            say("Vorhandene Klangdiagnose wiederverwendet", 0.0)
+    variants, values, enabled, notes = build_candidates(path, fmt, maximum, diagnosis)
     if identity != source_identity(path):
         raise EngineError("Quelldatei wurde während der Klangdiagnose verändert.")
+    # Only the beginner flow can opt out of generating a 0%-format reference.
+    # No correction is offered here; the original file is not converted or saved.
+    if (fast_original and list(variants) == [BASELINE] and diagnosis.active_windows >= 5
+            and diagnosis.crest_db is not None and math.isfinite(diagnosis.crest_db)
+            and all(math.isfinite(v) for v in (diagnosis.level.lufs, diagnosis.level.true_peak))
+            and diagnosis.level.lufs > -70 and diagnosis.level.true_peak <= PEAK_TARGET - .05):
+        if _cancelled():
+            raise Cancelled("Klangprüfung abgebrochen.")
+        say("Keine gezielte Korrektur – nur Original-Hörprobe", .8)
+        comparison = original_preview(path, fmt, diagnosis.level, identity, start_fraction, seconds)
+        try:
+            if _cancelled():
+                raise Cancelled("Klangprüfung abgebrochen.")
+            notes.append("Schnellprüfung: kein Master und keine Format-Referenz erzeugt; Original unverändert.")
+            say("Original-Hörprobe bereit", 1.)
+            return AdaptiveResult(comparison, [], None, "Keine gezielte Korrektur vorgesehen.", notes)
+        except BaseException:
+            comparison.cleanup()
+            raise
     regions = {k:v for s in variants.values() for k,v in (s.dynamic_regions or {}).items()}
     total = duration(path)
     if regions:

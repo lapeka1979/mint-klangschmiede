@@ -486,3 +486,22 @@ werden die temporären Ergebnisse entfernt. Gespeicherte Ausgaben bleiben
 erhalten. Wurde eine Quelldatei seit der Prüfung verändert, wird ihr Master
 nicht exportiert. Fehler beim Speichern bleiben pro Song sichtbar und können
 erneut versucht werden. Die optionale KI wird nur auf Wunsch pro Song ausgeführt.
+
+
+## Version 3.2 – Schnellere Automatik
+
+Wenn die Vorprüfung ausreichend aktive Messfenster, keinen gezielten EQ-Kandidaten
+und eine Spitzenreserve von mindestens 1,05 dBTP ergibt, erzeugt die Automatik
+bei WAV/FLAC nur die Original-Hörprobe. Es wird kein Master und keine
+Format-Referenz erzeugt; das ist keine Bestätigung fehlerfreien Klangs.
+Bei MP3, möglichem Pegelschutz oder EQ-Korrekturen bleibt die vollständige
+Kandidatenprüfung unverändert. Der Experten-Assistent behält die Format-Referenz.
+
+Abgeschlossene Klangdiagnosen bleiben für bis zu 16 Dateien im Arbeitsspeicher
+der laufenden Anwendung. Ein SHA-256-Abgleich erkennt auch byteidentische Kopien
+mit gleicher Dateiendung; geänderte Dateien werden neu analysiert. Keine
+Audiodaten, KI-Spuren oder Master werden im Diagnosecache gespeichert.
+Nach einem Programmneustart ist der Cache leer. Bei mehreren Songs zeigt der
+Fortschritt nach der ersten erfolgreichen Prüfung eine grobe Restzeit an.
+Unterschiedliche Songlängen, Korrekturbedarf und optionale KI können die Dauer
+stark verändern; die Schätzung ist keine Zeitgarantie.

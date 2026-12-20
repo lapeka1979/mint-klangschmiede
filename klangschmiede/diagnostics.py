@@ -2,6 +2,12 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from collections import OrderedDict
+from copy import deepcopy
+import hashlib
+import os
+from pathlib import Path
+from threading import Lock
 
 import numpy as np
 from scipy import signal
@@ -263,3 +269,52 @@ def inspect(path: str) -> Diagnosis:
     del x
     result.level = analyze(path)
     return result
+
+
+# Session-only cache: no audio, paths or saved master exports are retained.
+_CACHE_LIMIT = 16
+_cache = OrderedDict()
+_cache_lock = Lock()
+
+
+def cached_inspect(path: str) -> tuple[Diagnosis, bool]:
+    """Reuse a completed diagnosis only for byte-identical input in this session."""
+    def stamp():
+        st = os.stat(path)
+        return st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns
+
+    def check():
+        if _cancelled():
+            raise Cancelled("Klangdiagnose abgebrochen.")
+        if stamp() != initial:
+            raise EngineError("Quelldatei wurde während der Klangdiagnose verändert.")
+
+    initial = stamp()
+    digest = hashlib.sha256()
+    with open(path, "rb") as source:
+        while True:
+            check()
+            block = source.read(1024 * 1024)
+            if not block:
+                break
+            digest.update(block)
+    check()
+    key = (digest.digest(), Path(path).suffix.lower())
+    with _cache_lock:
+        cached = _cache.get(key)
+        if cached is not None:
+            _cache.move_to_end(key)
+            cached = deepcopy(cached)
+    if cached is not None:
+        check()
+        return cached, True
+    result = inspect(path)
+    check()
+    # Do not keep arbitrarily large diagnostics (e.g. hours of audio).
+    if len(result.regions) + len(result.hints) <= 10000:
+        with _cache_lock:
+            _cache[key] = deepcopy(result)
+            _cache.move_to_end(key)
+            while len(_cache) > _CACHE_LIMIT:
+                _cache.popitem(last=False)
+    return result, False

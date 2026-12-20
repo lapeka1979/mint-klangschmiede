@@ -67,6 +67,17 @@ class BatchTest(unittest.TestCase):
             batch.cleanup()
         self.assertTrue(all(not p.exists() for p in paths))
 
+    def test_eta_only_after_success_and_not_at_end(self):
+        messages=[]
+        with patch("klangschmiede.batch.render_easy",side_effect=self.fake):
+            batch=render_batch(self.files[:2],progress=lambda m,f:messages.append((m,f)))
+        try:
+            self.assertFalse(any("noch ca." in m for m,f in messages if f<.5))
+            self.assertTrue(any("noch ca." in m for m,f in messages if .5<=f<1.))
+            self.assertFalse(any("noch ca." in m for m,f in messages if f==1.))
+        finally:
+            batch.cleanup()
+
     def test_cancel_keeps_completed_rows(self):
         def render(source,fmt,ai,cb):
             if source==self.files[1]:

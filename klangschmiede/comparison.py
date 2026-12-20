@@ -55,6 +55,35 @@ def source_identity(path: str) -> tuple[int, int, int, int]:
     return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns
 
 
+def original_preview(src: str, fmt: str, full_analysis: Analysis, identity,
+                     start_fraction: float = 0.4, seconds: float = 30) -> Comparison:
+    """Only decode an original listening clip; no master or format conversion."""
+    if fmt not in FORMAT_ARGS or seconds <= 0:
+        raise EngineError("Ungültige Vergleichsauswahl.")
+    if source_identity(src) != identity:
+        raise EngineError("Quelldatei wurde während der Klangdiagnose verändert.")
+    total = duration(src)
+    if total <= 0:
+        raise EngineError("Kein hörbarer Zeitbereich.")
+    length = min(seconds, total)
+    start = min(total-length, total*max(0., min(1., start_fraction)))
+    folder = tempfile.mkdtemp(prefix="klangschmiede-original-")
+    try:
+        clip = Path(folder)/"original.wav"
+        _run([ffmpeg_bin(), "-hide_banner", "-nostats", "-y",
+              "-ss", f"{start:.6f}", "-i", src, "-t", f"{length:.6f}",
+              "-map", "0:a:0", "-c:a", "pcm_f32le", str(clip)])
+        clip_analysis = analyze(str(clip))
+        if source_identity(src) != identity:
+            raise EngineError("Quelldatei wurde während der Klangdiagnose verändert.")
+        return Comparison(src, {ORIGINAL:clip}, {}, {ORIGINAL:clip_analysis},
+                          {ORIGINAL:full_analysis}, {ORIGINAL:0.}, False,
+                          fmt, start, length, folder, source_identity=identity)
+    except BaseException:
+        shutil.rmtree(folder, ignore_errors=True)
+        raise
+
+
 def render_comparison(src: str, variants: dict[str, Settings], start_fraction: float = 0.4,
                       seconds: float = 30, level_match: bool = True,
                       progress: Callable[[str, float], None] | None = None,

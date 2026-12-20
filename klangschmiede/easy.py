@@ -131,8 +131,10 @@ def render_easy(src, fmt="wav", use_ai=False, progress=None):
     try:
         finish = .70 if use_ai else .98
         result = render_adaptive(src,fmt,EASY_MAXIMUM,level_match=True,
-                                 progress=lambda m,f:say(m,finish*f))
+                                 progress=lambda m,f:say(m,finish*f),fast_original=True)
         name,msg = choose_suggestion(result)
+        if not result.comparison.exports:
+            msg = "Vorprüfung: keine gezielte Korrektur gefunden. Kein Master erzeugt; Original behalten."
         ai, note = None,""
         if use_ai:
             try:
