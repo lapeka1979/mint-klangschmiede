@@ -1,4 +1,4 @@
-"""Conservative one-button analysis; optional local AI is diagnostic only."""
+"""Conservative one-button analysis; optional local AI may only veto, never create corrections."""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -14,6 +14,7 @@ from .comparison import ORIGINAL, source_identity
 from .engine import Cancelled, EngineError, analyze, native_channels, _cancelled
 from .match import decode
 from .listening import beginner_report
+from .voiceguard import dominant_windows, unsafe_candidate
 
 EASY_MAXIMUM = 20
 
@@ -23,6 +24,7 @@ class StemDiagnosis:
     vocals: diagnostics.Diagnosis
     backing: diagnostics.Diagnosis
     residual_db: float
+    protected_windows: frozenset = frozenset()
 
     def text(self, original: diagnostics.Diagnosis | None = None):
         """Compare like-for-like events in the original and separated tracks.
@@ -77,7 +79,7 @@ class StemDiagnosis:
         return "\n\n".join(lines)
 
 
-def inspect_stems(src, progress=None):
+def inspect_stems(src, progress=None, regions=None):
     """Use the existing four-stem model, sum backing without gain or filters."""
     say = progress or (lambda m,f: None)
     if native_channels(src) not in (1,2):
@@ -116,6 +118,7 @@ def inspect_stems(src, progress=None):
         # A low reconstruction error is necessary, never proof of clean source separation.
         if energy <= n*2*10**(-65/10) or residual > -15:
             raise EngineError("KI-Spurensumme weicht zu stark vom Original ab; Hinweise verworfen.")
+        protected = dominant_windows(source,vocals,backing,sr,regions or {})
         del source
         say("Gesangsspur analysieren",.80)
         vocal_report = diagnostics.inspect_samples(vocals[:n],sr)
@@ -124,7 +127,7 @@ def inspect_stems(src, progress=None):
         if source_identity(src)!=identity:
             raise EngineError("Quelldatei wurde bei der KI-Diagnose verändert.")
         say("KI-Diagnose fertig",1.)
-        return StemDiagnosis(vocal_report,backing_report,residual)
+        return StemDiagnosis(vocal_report,backing_report,residual,protected)
 
 
 @dataclass
@@ -163,6 +166,28 @@ def choose_suggestion(adaptive):
     return name,f"Vorschlag: {len(candidate.window_strengths)} kurze Klangstellen sanft korrigieren. Vergleiche beide Fassungen und speichere nur, wenn dir der Vorschlag besser gefällt."
 
 
+def protect_suggestion(result, ai):
+    """Veto risky candidates and fall back only to already certified variants."""
+    rejected = [c for c in result.candidates
+                if c.status == "Messbar wirksamer Hörkandidat"
+                and unsafe_candidate(c,ai.protected_windows)]
+    if not rejected:
+        return ""
+    rejected_names = {c.name for c in rejected}
+    for c in rejected:
+        c.status = "Stimmschutz – nicht vorgeschlagen"
+        c.details.append("Geschätzte Gesangsspur dominiert das Zielband; Absenkung zu stark oder nicht messbar.")
+        c.eligible_windows.clear()
+    if result.recommended not in rejected_names:
+        return "KI-Stimmenschutz: riskantere Varianten ausgeschlossen."
+    others = [c for c in result.candidates if c.status=="Messbar wirksamer Hörkandidat"]
+    result.recommended = min(others,key=lambda c:(-len(c.window_strengths),sum(c.window_strengths.values()),c.name)).name if others else None
+    if result.recommended is None and any(c.name==PEAK_ONLY and c.status=="Kandidat für Pegelschutz" for c in result.candidates):
+        result.recommended = PEAK_ONLY
+    result.reason = "KI-Stimmenschutz: auf geprüfte Alternative, Pegelschutz oder Original zurückgefallen."
+    return result.reason
+
+
 def render_easy(src, fmt="wav", use_ai=False, progress=None):
     say = progress or (lambda m,f: None)
     identity = source_identity(src)
@@ -171,24 +196,35 @@ def render_easy(src, fmt="wav", use_ai=False, progress=None):
         finish = .70 if use_ai else .98
         result = render_adaptive(src,fmt,EASY_MAXIMUM,level_match=True,
                                  progress=lambda m,f:say(m,finish*f),fast_original=True)
-        name,msg = choose_suggestion(result)
-        if not result.comparison.exports:
-            msg = "Vorprüfung: keine gezielte Korrektur gefunden. Kein Master erzeugt; Original behalten."
-        ai, note = None,""
+        ai, note, guard_note = None,"",""
         if use_ai:
             try:
-                ai = inspect_stems(src,lambda m,f:say(m,.70+.28*f))
+                ai = inspect_stems(src,lambda m,f:say(m,.70+.28*f),getattr(result,"regions",{}))
                 note = ai.text(getattr(result,"diagnosis",None))
+                guard_note = protect_suggestion(result,ai)
             except Cancelled:
                 raise
             except (EngineError,OSError,ValueError,MemoryError) as e:
                 note = f"KI-Spurdiagnose nicht verfügbar: {e} Normale Klangprüfung bleibt gültig."
+        name,msg = choose_suggestion(result)
+        if not result.comparison.exports:
+            msg = "Vorprüfung: keine gezielte Korrektur gefunden. Kein Master erzeugt; Original behalten."
+        if guard_note:
+            msg += " " + guard_note
         if _cancelled():
             raise Cancelled("Klangprüfung abgebrochen.")
         if source_identity(src)!=identity or result.comparison.source_identity!=identity:
             raise EngineError("Quelldatei wurde verändert. Bitte erneut prüfen.")
         say("Hörvergleich bereit",1.)
-        return EasyResult(result,name,msg,ai,note,beginner_report(getattr(result,"diagnosis",None)))
+        quality = beginner_report(getattr(result,"diagnosis",None))
+        quality += "\n\nStimmbereich-Schutz: Mitten, Präsenz und Höhen im gesamten Mix werden strenger geprüft. Keine sichere Gesangserkennung ohne KI."
+        protected_by_mix = sum(any(w.startswith("Stimmbereich-Schutz:") for w in check.warnings)
+                               for c in result.candidates for check in c.window_checks.values())
+        if protected_by_mix:
+            quality += f" {protected_by_mix} Varianten-Zeitfenster haben die strengere Prüfung nicht bestanden."
+        if ai and ai.protected_windows:
+            quality += f" Lokale KI: {len(ai.protected_windows)} Korrekturfenster mit überwiegender geschätzter Gesangsenergie im Zielband zusätzlich geschützt."
+        return EasyResult(result,name,msg,ai,note,quality)
     except BaseException:
         if result:
             result.cleanup()

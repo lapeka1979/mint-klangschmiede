@@ -578,3 +578,27 @@ auch Trennartefakte und Übersprechen können eine Rolle spielen. Keine
 Übereinstimmung bedeutet nicht, dass eine Spur fehlerfrei klingt. Die
 Mastering-Empfehlung wird unabhängig davon berechnet und keine getrennte
 Spur in den Automatik-Master gemischt.
+
+
+## Version 3.6 – Vorsichtiger Stimmenschutz
+
+Die Einsteigerautomatik schützt ohne Modellabruf den gesamten Mix: In jedem
+bereits markierten EQ-Zeitfenster werden relative Verluste in Mitten
+(250–2000 Hz) und Präsenz (2000–6000 Hz) ab 1 dB sowie Höhen
+(6000–12000 Hz) ab 1,5 dB zusätzlich ausgeschlossen, sofern das
+betreffende Band in der 0-%-Referenz mindestens -30 dB relative Energie
+hat. Das ist kein Gesangsdetektor; Instrumente werden ebenfalls geschützt.
+
+Bei eingeschalteter Demucs-Diagnose werden Zielband-Fenster zusätzlich
+markiert, wenn die geschätzte Gesangsspur mindestens doppelt so viel
+Bandenergie wie die Begleitung aufweist, ihre mittlere Bandenergie
+mindestens -60 dBFS beträgt und der lokale Rekonstruktionsfehler höchstens
+-15 dB relativ zur Originalenergie ist. Ab einer gemessenen relativen
+Zielbandabsenkung von 0,6 dB wird ein solcher Kandidat ausgeschlossen.
+Nur bereits vollständig geprüfte Alternativen oder konstanter Pegelschutz
+kommen noch infrage, andernfalls bleibt das Original. Keine KI-Spur wird
+in den Export gemischt, keine neue Bearbeitung erzeugt. Alle Schwellen
+sind vorsichtige Heuristiken und nicht als Hör- oder Qualitätsgrenzen
+validiert. Eine unauffällige Messung beweist keinen natürlichen Gesang.
+Bei fehlender lokaler KI bleibt der normale Stimmbereich-Schutz aktiv.
+Der Experten-Assistent behält seine bisherigen Regeln.

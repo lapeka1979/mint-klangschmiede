@@ -14,6 +14,7 @@ from .character import classify
 from .comparison import Comparison, ORIGINAL, render_comparison, source_identity, original_preview
 from .engine import Cancelled, EngineError, PRESETS, duration, FORMAT_ARGS, _cancelled
 from .quality import signature, window_signatures, compare_signatures
+from .voiceguard import mix_warnings
 
 BASELINE = "0 % · Originalgetreu"
 PEAK_ONLY = "Nur Pegelschutz"
@@ -295,7 +296,7 @@ def combined_settings(result: AdaptiveResult, variants, regions):
     return label, settings, max(profile.values())
 
 
-def measure_window_checks(comparison: Comparison, regions, progress=None, names=None):
+def measure_window_checks(comparison: Comparison, regions, progress=None, names=None, protect_voice=False):
     """Alle markierten Zeitfenster; ein Decoderlauf je Quelle/Export."""
     windows = [(key,a,b) for key, spans in regions.items() for a,b in spans]
     spans = {(a,b) for _,a,b in windows}
@@ -331,7 +332,8 @@ def measure_window_checks(comparison: Comparison, regions, progress=None, names=
             before = base.focus_db.get(key) if base else None
             after = trial.focus_db.get(key) if trial else None
             delta = after-before if before is not None and after is not None else None
-            issues = tuple(dict.fromkeys((*base_issues[span], *warnings(base,trial))))
+            issues = tuple(dict.fromkeys((*base_issues[span], *warnings(base,trial),
+                                          *(mix_warnings(base,trial) if protect_voice else ()))))
             checks[(key,a,b)] = WindowCheck(delta,issues)
         measured[name] = checks
     return measured
@@ -463,7 +465,8 @@ def render_adaptive(path: str, fmt: str = "wav", maximum: int = 35, start_fracti
     try:
         if comparison.source_identity != identity:
             raise EngineError("Quelldatei wurde während der Klangdiagnose verändert.")
-        checks = measure_window_checks(comparison, regions, lambda m,_: say(m,phase)) if regions else {}
+        checks = measure_window_checks(comparison, regions, lambda m,_: say(m,phase),
+                                       protect_voice=fast_original) if regions else {}
         result = evaluate_windows(comparison, values, enabled, notes, checks, variants, regions)
         plan = select_window_plan(result)
         # Ein bereits gerenderter, vollständig bestätigter Kandidat mit
@@ -484,7 +487,8 @@ def render_adaptive(path: str, fmt: str = "wav", maximum: int = 35, start_fracti
                                          measure_full=True, reuse=comparison)
             comparison.cleanup()
             comparison = extended
-            checks.update(measure_window_checks(comparison,regions,say,names={WINDOW_PLAN}))
+            checks.update(measure_window_checks(comparison,regions,say,names={WINDOW_PLAN},
+                                                protect_voice=fast_original))
             result = evaluate_windows(comparison,values,enabled,notes,checks,variants,regions)
             # Der Endkandidat darf nur auf Bestätigungen beruhen, deren
             # Einzelvariante auch im neuen gemeinsamen Ausschnitt zulässig bleibt.

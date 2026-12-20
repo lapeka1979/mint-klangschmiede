@@ -1,5 +1,11 @@
 # Änderungsprotokoll
 
+## 3.6.0 – Vorsichtiger Stimmenschutz
+
+- In der Einsteigerautomatik jedes markierte EQ-Zeitfenster zusätzlich auf Verluste in stimmentypischen Mitten, Präsenz und Höhen prüfen.
+- Optionale lokale Demucs-Diagnose schützt Fenster, in denen die geschätzte Gesangsspur im Zielband energetisch überwiegt; stärkere EQ-Absenkungen werden verworfen.
+- Ausschließlich bereits geprüfte Alternativen, Pegelschutz oder Original zulassen. Keine zusätzlichen Effekte oder KI-Spuren im Master. Heuristiken, keine Garantie für Gesangsqualität.
+
 ## 3.5.0 – KI-Hörhinweise mit Zeitposition
 
 - Kurze breit- und schmalbandige Höhenereignisse im Original mit derselben Messform in getrennten Demucs-Spuren vergleichen.

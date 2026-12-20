@@ -48,7 +48,7 @@ class EasyPage(Gtk.ScrolledWindow):
         self.format.connect("notify::selected",lambda *_:self._invalidate())
         fmtrow.append(self.format)
         root.append(fmtrow)
-        self.ai = Gtk.CheckButton(label="Gesang und Instrumente zusätzlich mit KI prüfen")
+        self.ai = Gtk.CheckButton(label="Gesang zusätzlich mit KI prüfen und schützen")
         self.ai.set_sensitive(False)
         self.ai.connect("toggled",lambda *_:self._invalidate())
         root.append(self.ai)
