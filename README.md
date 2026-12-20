@@ -531,3 +531,35 @@ repariert verzerrte Samples nicht. Die Automatik verwendet dafür keine
 zusätzlichen Filter oder KI-Modelle; automatische Korrekturen und ihr
 Qualitätsschutz sind unverändert. Die optionale Demucs-Spurdiagnose bleibt
 separat verfügbar.
+
+
+## Version 3.4 – Automatischer Klangcharakter
+
+Die Einsteigerautomatik berücksichtigt die gemessene Struktur des Songs,
+ohne nach Genre zu raten. Unter **Was wurde im Song erkannt?** steht die
+Auswahl und die maximale EQ-Prüfstärke.
+
+- **Dynamisch:** mindestens zehn aktive Sekundenfenster, LRA ≥ 8 LU und
+  Peak/RMS ≥ 12 dB bei messbarer Lautheit. Die Prüfgrenze wird auf höchstens
+  10 % reduziert. Diese Schwellen sind heuristisch und nicht genrespezifisch.
+- **Rhythmisch:** wiederkehrender, konsistenter Energiepuls. Die bisherigen
+  vorsichtigen Kandidaten bis 20 % bleiben verfügbar.
+- **Neutral:** keine eindeutige rhythmische oder dynamische Zuordnung.
+  Die bisherigen vorsichtigen Kandidaten bis 20 % bleiben verfügbar.
+
+Die Pulsanalyse nutzt vorhandene 10-ms-Energiewerte (alle Kanäle gemeinsam)
+und die Autokorrelation positiver Pegelanstiege. Bis zu fünf unabhängige
+12-Sekunden-Abschnitte werden geprüft. Mindestens zwei und mindestens zwei
+Drittel aller untersuchten Abschnitte müssen innerhalb von etwa 3 % bzw.
+2 Impulsen pro Minute übereinstimmen. Der Suchbereich liegt bei ungefähr
+70–180 Impulsen/min. Bei unklarer Rhythmik wird kein Puls genannt.
+Ein Energiepuls kann eine Unterteilung oder ein Vielfaches des tatsächlichen
+musikalischen Tempos sein. Es handelt sich nicht um eine BPM- oder
+Genre-Klassifikation durch ein trainiertes Modell.
+
+Große Dynamik hat Vorrang vor erkanntem Puls. Kein Profil aktiviert neue
+Filter, ändert die Wiedergabegeschwindigkeit oder erhöht die Prüfintensität.
+Pegelschutz und bestehende Qualitätsprüfung jedes Kandidaten bleiben erhalten.
+Der Experten-Assistent behält seine manuell eingestellte Prüfgrenze.
+Eine geringere Prüfgrenze kann dazu führen, dass ein sonst möglicher
+stärkerer Korrekturkandidat bewusst nicht erzeugt wird.

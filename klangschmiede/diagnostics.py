@@ -14,6 +14,7 @@ from scipy import signal
 
 from .engine import Analysis, Cancelled, EngineError, _cancelled, analyze, native_channels, native_sample_rate
 from .match import decode
+from .character import Pulse, estimate_pulse, classify
 
 # Band, Unter-/Obergrenze, minimale absolute Energie im Fenster (dB relativ zum Gesamtsignal).
 BANDS = {
@@ -173,6 +174,7 @@ class Diagnosis:
     short_supported: bool = False
     technical: list[TechnicalHint] = field(default_factory=list)
     peak_samples_supported: bool = False
+    pulse: Pulse | None = None
 
     def correction_regions(self) -> dict[str, tuple[tuple[float, float], ...]]:
         return {key: tuple((r.start, r.end) for r in self.regions if r.band == key)
@@ -239,6 +241,7 @@ class Diagnosis:
             if events:
                 lines.append(f"{label}: {len(events)} Messhinweise; Beispiele " +
                              ", ".join(f"{h.start:.2f} s" for h in events[:10]) + ".")
+        lines.append("Klangcharakter: "+classify(self).text())
         lines.append("Keine gesicherte Diagnose von KI-Flirren, Stimmen, Verzerrung oder Überkompression. "
                      "Instrumente und Arrangement können dieselben Messwerte erzeugen; relative Ausreißer erkennen "
                      "keine konstanten Probleme. Absolute Hinweise sind keine Qualitätsbewertung.")
@@ -325,7 +328,7 @@ def inspect_samples(x: np.ndarray, rate: int, level: Analysis | None = None,
         dark = float(np.mean(np.asarray(powers)[active][:,indices].sum(axis=1) < 10**(-25/10)))
     short_energies = np.asarray([row[2] for row in short_rows])
     short_supported = bool(len(short_energies) and np.count_nonzero(short_energies >= max(10**(-65/10),float(short_energies.max())*10**(-35/10))) >= 60)
-    return Diagnosis(seconds, regions, n, crest, level, _short_hints(short_rows),spread,dark,short_supported,technical,native_samples)
+    return Diagnosis(seconds, regions, n, crest, level, _short_hints(short_rows),spread,dark,short_supported,technical,native_samples,estimate_pulse(quiet_rows))
 
 
 def inspect(path: str) -> Diagnosis:

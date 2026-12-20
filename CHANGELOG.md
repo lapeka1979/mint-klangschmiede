@@ -1,5 +1,11 @@
 # Änderungsprotokoll
 
+## 3.4.0 – Automatischer Klangcharakter
+
+- Rhythmische Regelmäßigkeit aus vorhandenen kurzen Energie-Messfenstern ableiten; nur bei übereinstimmenden Abschnitten einen ungefähren Puls anzeigen.
+- Bei großer gemessener Dynamik EQ-Prüfgrenze in der Einsteigerautomatik auf höchstens 10 % reduzieren; neutrale und rhythmische Songs behalten die bisherige 20-%-Grenze.
+- Erkannte Charaktereigenschaften und angewandte Prüfgrenze verständlich im Hörbericht erklären. Keine Genre-Zuschreibung, keine neuen Klangfilter, keine Änderung der bisherigen Qualitätsprüfschwellen.
+
 ## 3.3.0 – Verständliche Qualitätsdiagnose
 
 - Aufklappbarer Hörbericht in der Automatik für jeden geprüften Song, auch ohne Master-Vorschlag; vorhandene Diagnose wiederverwenden.

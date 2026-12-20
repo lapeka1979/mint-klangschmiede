@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import math
 from .diagnostics import Diagnosis
+from .character import classify
 
 
 def _time(seconds):
@@ -24,7 +25,9 @@ def _examples(events):
 def beginner_report(diag: Diagnosis | None) -> str:
     if diag is None:
         return ""
-    lines = []
+    character = classify(diag)
+    limit = character.maximum(20)
+    lines = [f"Klangcharakter: {character.text()} Sanfte EQ-Prüfung bis {limit} %."]
     level = diag.level
     if level and math.isfinite(level.true_peak) and math.isfinite(level.lufs) and level.lufs > -70:
         if level.true_peak > -1:

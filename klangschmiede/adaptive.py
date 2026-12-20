@@ -10,6 +10,7 @@ from typing import Callable
 import math
 
 from . import diagnostics
+from .character import classify
 from .comparison import Comparison, ORIGINAL, render_comparison, source_identity, original_preview
 from .engine import Cancelled, EngineError, PRESETS, duration, FORMAT_ARGS, _cancelled
 from .quality import signature, window_signatures, compare_signatures
@@ -415,12 +416,18 @@ def render_adaptive(path: str, fmt: str = "wav", maximum: int = 35, start_fracti
     say("Adaptiver Assistent: Original wird analysiert", 0.0)
     if fmt not in FORMAT_ARGS:
         raise EngineError("Unbekanntes Ausgabeformat.")
+    intensities(maximum)  # validate before any profile can reduce the ceiling
     diagnosis = None
+    character = None
     if fast_original:
         diagnosis, reused = diagnostics.cached_inspect(path)
         if reused:
             say("Vorhandene Klangdiagnose wiederverwendet", 0.0)
+        character = classify(diagnosis)
+        maximum = character.maximum(maximum)
     variants, values, enabled, notes = build_candidates(path, fmt, maximum, diagnosis)
+    if character is not None:
+        notes.append(f"Automatik: {character.text()} EQ-Prüfgrenze {maximum} %.")
     if identity != source_identity(path):
         raise EngineError("Quelldatei wurde während der Klangdiagnose verändert.")
     # Only the beginner flow can opt out of generating a 0%-format reference.
