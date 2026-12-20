@@ -1,5 +1,10 @@
 # Änderungsprotokoll
 
+## 4.3.0 – Nachvollziehbare Automatik-Prüfberichte
+
+- Benchmark dokumentiert auch verworfene Kandidaten, gemessene Zeitfenster und Warnungen, vollständige Klangberichte (sofern verfügbar), Abschlusskontroll-Messwerte und Anzahl möglicher Abschnittshörtests.
+- Keine zusätzliche Audiobearbeitung, Messung, Hörprofiländerung oder automatische Klangnote.
+
 ## 4.2.0 – Gesang bewusst im Blindvergleich bewerten
 
 - Optionales unabhängiges Urteil zur Natürlichkeit des Gesangs an jeder korrigierten Klangstelle; erst nach Anhören beider anonymen Varianten aktiv.

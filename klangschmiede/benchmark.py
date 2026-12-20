@@ -13,7 +13,7 @@ import numpy as np
 
 from . import __version__
 from .batch import compact_result
-from .adaptive import PEAK_ONLY
+from .adaptive import BASELINE, PEAK_ONLY
 from .character import classify, preference_character
 from .comparison import ORIGINAL, file_digest
 from .easy import render_easy
@@ -54,6 +54,27 @@ def synthetic_sources(folder):
     yield write("silence",np.zeros_like(t)), "neutral", "original"
 
 
+def audit_candidates(adaptive):
+    """Expose already measured decisions, including rejected corrections."""
+    pv = adaptive.comparison
+    rows = []
+    for c in adaptive.candidates:
+        report = pv.full_reports.get(c.name)
+        rows.append(dict(name=c.name, status=c.status, intensity=c.intensity,
+                         kind="format_reference" if c.name==BASELINE else
+                              "peak_only" if c.name==PEAK_ONLY else "eq",
+                         details=list(c.details),
+                         windows=[dict(band=key,start=a,end=b,
+                                       strength=c.window_strengths.get((key,a,b),0),
+                                       delta_db=check.delta,
+                                       confirmed=(key,a,b) in c.eligible_windows,
+                                       warnings=list(check.warnings))
+                                  for (key,a,b),check in sorted(c.window_checks.items())],
+                         full_report=report.json_data() if report else None,
+                         full_report_error=pv.full_report_errors.get(c.name)))
+    return rows
+
+
 def evaluate_file(path, fmt="wav", expected_character=None, expected_status=None, progress=None):
     """Render the actual automatic workflow, audit and save only into temporary space."""
     path = Path(path).resolve()
@@ -78,11 +99,14 @@ def evaluate_file(path, fmt="wav", expected_character=None, expected_status=None
                    original_level=asdict(source_level) if source_level else None,
                    master_level=asdict(master_level) if master_level else None,
                    suggestion=suggestion,windows=len(strengths),maximum_strength=max(strengths,default=0),
-                   reasons=result.message)
+                   reasons=result.message,
+                   candidates=audit_candidates(result.adaptive))
         item = compact_result(result)
         result = None
         row.update(status=item.status,final_check_passed=item.final_check.passed if item.final_check else None,
                    issues=list(item.final_check.issues) if item.final_check else [],
+                   final_check_metrics=list(item.final_check.metrics) if item.final_check else [],
+                   review_sections=len(item.review_sections),
                    export_verified=None)
         failures=[]
         if expected_character and character.profile!=expected_character:

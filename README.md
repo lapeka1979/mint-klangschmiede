@@ -748,3 +748,16 @@ Es gibt keine automatische Erkennung subjektiver Stimmqualität und keine
 neuen Klangfilter. Die neue Tabelle wird bei Bedarf erzeugt; ältere
 Hörurteile bleiben unverändert, und „Hörprofil löschen“ entfernt auch
 die Gesangsurteile.
+
+
+## Version 4.3 – Prüfbericht mit Entscheidungsdetails
+
+Der lokale Benchmark enthält zusätzlich je gerendertem Kandidaten den
+Status, seine Art (Formatreferenz, Pegelschutz oder EQ), die Gründe,
+Zeitfenster-Messungen und Warnungen sowie den vollständigen Klangbericht,
+sofern vorhanden. Nicht gemessene Berichte bleiben null; ein vorhandener
+Messfehler wird ausgewiesen. Auch bei verworfenen Kandidaten bleiben die
+bereits vorhandenen Messungen nachvollziehbar. Der Bericht ergänzt die
+Messwerte der Abschlusskontrolle und die Zahl möglicher Abschnittshörtests.
+Das benötigt keine weiteren Render- oder Messdurchläufe. Keine subjektive
+Klangbewertung und keine Änderung der Automatik.
