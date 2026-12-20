@@ -138,6 +138,9 @@ class EasyPage(Gtk.ScrolledWindow):
         self.section_select = Gtk.DropDown.new_from_strings([])
         self.section_select.set_hexpand(True)
         self.section_box.append(self.section_select)
+        self.section_context = Gtk.CheckButton(label="Mit musikalischem Kontext (bis zu 5 s davor und danach)")
+        self.section_context.set_active(True)
+        self.section_box.append(self.section_context)
         self.section_button = Gtk.Button(label="Klangstelle anhören und bewerten")
         self.section_button.connect("clicked",self._section_start)
         self.section_box.append(self.section_button)
@@ -174,6 +177,7 @@ class EasyPage(Gtk.ScrolledWindow):
         review = bool(listen and self.result.review_sections)
         self.section_box.set_visible(review)
         self.section_button.set_sensitive(review and not self.parent_window.blind_window)
+        self.section_context.set_sensitive(review and not self.parent_window.blind_window)
         can_rate = rating and {ORIGINAL,self.result.suggestion} <= self.played
         for button in self.rating_buttons:
             button.set_sensitive(bool(can_rate))
@@ -360,14 +364,16 @@ class EasyPage(Gtk.ScrolledWindow):
         if self.busy or parent.blind_window or not item or index >= len(item.review_sections):
             return
         self.pause()
-        parent._run_background(self._section_worker,item,item.review_sections[index])
+        from .section import CONTEXT_SECONDS
+        context = CONTEXT_SECONDS if self.section_context.get_active() else 0
+        parent._run_background(self._section_worker,item,item.review_sections[index],context)
 
-    def _section_worker(self,item,section):
+    def _section_worker(self,item,section,context):
         parent = self.parent_window
         local = None
         try:
             parent._ui(parent.progress.set_text,"Klangstelle für Blindvergleich vorbereiten …")
-            local = item.prepare_section(section)
+            local = item.prepare_section(section,context_seconds=context)
         except (Cancelled,EngineError,OSError,ValueError,MemoryError) as exc:
             parent._ui(self.section_info.set_text,f"Klangstelle nicht verfügbar: {exc}")
         finally:

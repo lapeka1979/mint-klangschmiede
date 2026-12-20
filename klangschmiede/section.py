@@ -15,6 +15,7 @@ from .engine import EngineError, analyze, duration, ffmpeg_bin, _run
 
 CONFIRMED = "Messbar wirksamer Hörkandidat"
 APPROVED = "Persönlich bestätigte Abschnitte"
+CONTEXT_SECONDS = 5.0
 
 
 @dataclass(frozen=True)
@@ -63,19 +64,62 @@ class SectionPreview:
     folder: str
     session: BlindSession
     section: Section
+    source_start: float
+    target_levels: tuple[float, ...]
+
+    @property
+    def target_bounds(self):
+        return self.section.start-self.source_start, self.section.end-self.source_start
 
     def cleanup(self):
         shutil.rmtree(self.folder, ignore_errors=True)
 
 
-def prepare_section(adaptive, section, shuffle=None):
+def context_bounds(section, groups, lo, hi, context_seconds):
+    """Extend only through uncorrected space; never cross another group."""
+    if (not math.isfinite(context_seconds) or not 0 <= context_seconds <= CONTEXT_SECONDS
+            or section not in groups or not all(math.isfinite(v) for v in (lo,hi))
+            or section.start < lo or section.end > hi + .001):
+        raise EngineError("Ungültiger Hörbereich oder Kontext.")
+    start,end = section.start,section.end
+    for other in groups:
+        if other == section:
+            continue
+        if other.end <= section.start:
+            lo = max(lo,other.end)
+        elif other.start >= section.end:
+            hi = min(hi,other.start)
+        else:
+            raise EngineError("Korrekturgruppen überschneiden sich.")
+    return max(lo,start-context_seconds), max(end,min(hi,end+context_seconds))
+
+
+def credit_target(intervals, previous, current, bounds):
+    """Union of actually played target intervals (microseconds), not context or seeks."""
+    if previous is None or not 0 < current-previous <= 500_000:
+        return intervals
+    a,b = max(previous,bounds[0]),min(current,bounds[1])
+    if b <= a:
+        return intervals
+    merged=[]
+    for a,b in sorted([*intervals,(a,b)]):
+        if merged and a <= merged[-1][1]:
+            merged[-1]=(merged[-1][0],max(merged[-1][1],b))
+        else:
+            merged.append((a,b))
+    return merged
+
+
+def prepare_section(adaptive, section, shuffle=None, context_seconds=0):
     """Cut existing masters, never re-encode or re-render full tracks."""
-    if section not in sections(adaptive):
+    groups = sections(adaptive)
+    if section not in groups:
         raise EngineError("Abschnitt ist nicht mehr als schonend bestätigt.")
-    return prepare_section_from_comparison(adaptive.comparison, adaptive.recommended, section, shuffle)
+    return prepare_section_from_comparison(adaptive.comparison, adaptive.recommended, section, shuffle,
+                                           groups=groups,context_seconds=context_seconds)
 
 
-def prepare_section_from_comparison(pv, name, section, shuffle=None):
+def prepare_section_from_comparison(pv, name, section, shuffle=None, *, groups=None, context_seconds=0):
     if not pv.matched or BASELINE not in pv.exports or name not in pv.exports or name == BASELINE:
         raise EngineError("Geprüfte Abschnittsexporte fehlen.")
     if pv.source_identity != source_identity(pv.source):
@@ -83,39 +127,58 @@ def prepare_section_from_comparison(pv, name, section, shuffle=None):
     sources = {BASELINE: pv.exports[BASELINE], name: pv.exports[name]}
     # No neighbouring corrections inside this clip. The complete overlapping
     # group is evaluated together, not attributed to an individual band.
-    start,end = section.start,section.end
+    if context_seconds and groups is None:
+        raise EngineError("Kontext benötigt alle bestätigten Korrekturgruppen.")
+    offsets = {label:pv.offsets[label] for label in sources}
+    lengths = {label:duration(str(path)) for label,path in sources.items()}
+    lo = max(offsets.values())
+    hi = min(offsets[label]+lengths[label] for label in sources)
+    start,end = context_bounds(section, groups if groups is not None else (section,), lo,hi,context_seconds)
     root = Path(tempfile.mkdtemp(prefix="klangschmiede-abschnitt-"))
     try:
         clips, levels = {}, {}
         for i,(label,path) in enumerate(sources.items()):
-            offset = pv.offsets[label]
-            if start < offset or end > offset + duration(str(path)) + 0.001:
+            offset = offsets[label]
+            if start < offset or end > offset + lengths[label] + 0.001:
                 raise EngineError("Zeitfenster nicht vollständig in beiden Exporten vorhanden.")
             clip = root / f"clip-{i}.wav"
             _run([ffmpeg_bin(),"-v","error","-y","-ss",f"{start-offset:.6f}","-i",str(path),
                   "-t",f"{end-start:.6f}","-map","0:a:0","-c:a","pcm_f32le",str(clip)])
             clips[label] = clip
             levels[label] = analyze(str(clip))
-        if end-start < 1 or any(not math.isfinite(a.lufs) or a.lufs <= -70 or not math.isfinite(a.true_peak) for a in levels.values()):
+        if section.end-section.start < 1 or any(not math.isfinite(a.lufs) or a.lufs <= -70 or not math.isfinite(a.true_peak) for a in levels.values()):
             raise EngineError("Abschnitt zu kurz oder zu leise für zuverlässigen Hörvergleich.")
-        common = min(min(a.lufs,a.lufs-1-a.true_peak) for a in levels.values())
+        names = list(clips)
+        has_context = start < section.start or end > section.end
+        trim = f"atrim=start={section.start-start:.6f}:end={section.end-start:.6f},asetpts=PTS-STARTPTS"
+        targets = {label:analyze(str(clip),trim) for label,clip in clips.items()} if has_context else levels
+        if any(not math.isfinite(a.lufs) or a.lufs <= -70 for a in targets.values()):
+            raise EngineError("Korrekturstelle nicht zuverlässig messbar. Bitte kurze Hörprobe wählen.")
+        # One constant gain per clip: balance target and context equally.
+        # If both differences cannot be within tolerance, never use a dynamic gain.
+        a,b = names
+        relative = -((levels[b].lufs-levels[a].lufs)+(targets[b].lufs-targets[a].lufs))/2
+        gains = {a:min(0.,-relative),b:min(0.,relative)}
+        headroom = min(0.,*(-1.-levels[label].true_peak-gains[label] for label in names))
         for i,(label,clip) in enumerate(list(clips.items())):
-            gain = min(0., common-levels[label].lufs)
+            gain = gains[label]+headroom
             if gain < -0.005:
                 out = root / f"level-{i}.wav"
                 _run([ffmpeg_bin(),"-v","error","-y","-i",str(clip),"-af",f"volume={gain:.4f}dB",
                       "-c:a","pcm_f32le",str(out)])
                 clips[label] = out
-        names = list(clips)
         (shuffle or random.SystemRandom().shuffle)(names)
         measured = tuple(analyze(str(clips[n])).lufs for n in names)
-        if any(not math.isfinite(v) or v <= -70 for v in measured) or max(measured)-min(measured)>LEVEL_TOLERANCE+1e-8:
-            raise EngineError("Abschnitt nicht innerhalb von 0,3 LU angeglichen.")
+        target_measured = tuple(analyze(str(clips[n]),trim).lufs for n in names) if has_context else measured
+        if any(any(not math.isfinite(v) or v <= -70 for v in group)
+               or max(group)-min(group)>LEVEL_TOLERANCE+1e-8 for group in (measured,target_measured)):
+            raise EngineError("Korrekturstelle mit Kontext nicht gleich laut. Bitte kurze Hörprobe wählen."
+                              if has_context else "Abschnitt nicht innerhalb von 0,3 LU angeglichen.")
         digest = fingerprint(pv.source)
         if pv.source_identity != source_identity(pv.source):
             raise EngineError("Quelle wurde während des Hörvergleichs verändert.")
         session = BlindSession(tuple(names),measured,{BASELINE:0,name:section.profile},digest,pv.format)
-        return SectionPreview(clips,end-start,str(root),session,section)
+        return SectionPreview(clips,end-start,str(root),session,section,start,target_measured)
     except BaseException:
         shutil.rmtree(root,ignore_errors=True)
         raise

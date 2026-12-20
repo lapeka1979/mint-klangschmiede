@@ -1,6 +1,7 @@
 """GTK-Dialog: anonyme Varianten abspielen, erst nach Wahl aufdecken."""
 from gi.repository import Gtk
 from .blind import voice_rating_from_selection
+from .section import credit_target
 
 
 class BlindWindow(Gtk.Window):
@@ -15,12 +16,14 @@ class BlindWindow(Gtk.Window):
         self.media = None
         self.section_mode = section_label is not None
         self.section_media = {}
-        self.elapsed = {}
+        self.target_intervals = {}
         self.last_timestamp = None
         self.heard = set()
         self.buttons = []
         self.radios = []
-        self.threshold = int(min(2.0, comparison.seconds / 2) * 1_000_000)
+        target = comparison.target_bounds if self.section_mode else (0,comparison.seconds)
+        self.target_bounds = tuple(round(v*1_000_000) for v in target)
+        self.threshold = int(min(2.0, (target[1]-target[0])/2) * 1_000_000)
         self.connect("close-request", self._close)
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10,
                       margin_top=16, margin_bottom=16, margin_start=16, margin_end=16)
@@ -32,7 +35,9 @@ class BlindWindow(Gtk.Window):
         if section_label:
             self.info.set_text(f"{section_label} – Vergleich mit 0-%-Formatreferenz, nicht mit einer anderen Kodierung. "
                                "Zufällige Reihenfolge, höchstens 0,3 LU Unterschied. Beide Varianten anhören. "
-                               "Bei Überschneidungen wird die Gruppe zusammen bewertet.")
+                               "Bei Überschneidungen wird die Gruppe zusammen bewertet. "
+                               f"Hörprobe {comparison.seconds:.1f} s, Korrektur bei {target[0]:.1f}–{target[1]:.1f} s. "
+                               "Bewertung erst nach Anhören der Korrekturstelle in beiden Varianten.")
         box.append(self.info)
         # Bei zwei Zielbändern sind bis zu neun EQ-Varianten möglich.
         # Die Bedienelemente für die Abstimmung bleiben deshalb außerhalb
@@ -128,12 +133,15 @@ class BlindWindow(Gtk.Window):
             return
         timestamp = media.get_timestamp()
         if self.section_mode:
-            # Credit only actual forward playback, not the timestamp jumped to
-            # during A/B switching. Replaying a short clip is allowed.
+            # Context and repeated playback of the same fragment do not count.
             previous, self.last_timestamp = self.last_timestamp, timestamp
-            if previous is not None and 0 < timestamp-previous <= 500_000 and not media.get_property("seeking"):
-                self.elapsed[index] = self.elapsed.get(index,0) + timestamp-previous
-            if self.elapsed.get(index,0) < self.threshold:
+            if media.get_property("seeking"):
+                self.last_timestamp = None
+                return
+            if media.get_playing():
+                self.target_intervals[index] = credit_target(self.target_intervals.get(index,[]),
+                                                             previous,timestamp,self.target_bounds)
+            if sum(b-a for a,b in self.target_intervals.get(index,[])) < self.threshold:
                 return
         elif timestamp < self.threshold:
             return

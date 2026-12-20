@@ -761,3 +761,22 @@ bereits vorhandenen Messungen nachvollziehbar. Der Bericht ergänzt die
 Messwerte der Abschlusskontrolle und die Zahl möglicher Abschnittshörtests.
 Das benötigt keine weiteren Render- oder Messdurchläufe. Keine subjektive
 Klangbewertung und keine Änderung der Automatik.
+
+
+## Version 4.4 – Musikalischer Kontext im Blindhörvergleich
+
+In der Automatik ist bei Einzelstellen die Option „Mit musikalischem
+Kontext“ standardmäßig aktiviert. Bis zu fünf Sekunden vor und nach der
+Korrekturstelle werden ergänzt, aber niemals eine benachbarte Korrekturgruppe
+oder ein Songende überschritten. Der Dialog nennt die Länge und Position
+der eigentlichen Korrektur. Die vorhandenen vollständigen Master werden
+nur ausgeschnitten; kein erneuter Mastering-Durchlauf.
+
+Beide Hörproben und die enthaltene Korrekturstelle werden auf höchstens
+0,3 LU Lautheitsdifferenz geprüft. Falls das mit Kontext nicht gelingt,
+Option ausschalten und den kurzen Vergleich nutzen. Nur tatsächlich
+angehörte Teile der Korrekturstelle zählen zur Freigabe der Bewertung
+(mindestens die Hälfte, maximal zwei Sekunden); Sprünge und wiederholtes
+Abspielen desselben Fragments liefern keine zusätzlichen Hörsekunden.
+Die Experten-Abschnittsauswahl bleibt kurz. Bewertung und Hörprofil
+beziehen sich weiterhin ausschließlich auf dieselbe Korrekturgruppe.

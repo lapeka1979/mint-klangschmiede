@@ -60,10 +60,11 @@ class BatchItem:
     def can_decline(self):
         return self.status in ("suggested","blocked") and self.comparison is not None
 
-    def prepare_section(self, section, shuffle=None):
+    def prepare_section(self, section, shuffle=None, context_seconds=0):
         if not self.comparison or section not in self.review_sections:
             raise EngineError("Kein bestätigter Klangabschnitt verfügbar.")
-        return prepare_section_from_comparison(self.comparison,self.suggestion,section,shuffle)
+        return prepare_section_from_comparison(self.comparison,self.suggestion,section,shuffle,
+                                               groups=self.review_sections,context_seconds=context_seconds)
 
     def rate_section(self, store, preview, winner, voice_choice=None):
         if (not self.comparison or preview.section not in self.review_sections

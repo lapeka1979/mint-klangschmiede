@@ -1,5 +1,11 @@
 # Änderungsprotokoll
 
+## 4.4.0 – Hörvergleich mit musikalischem Kontext
+
+- In der Automatik optional bis zu fünf Sekunden unkorrektierter Kontext vor und nach einer Klangstelle (standardmäßig aktiv). Grenzen sind benachbarte Korrekturgruppen und Songenden.
+- Lautheitsabgleich sowohl der gesamten Hörprobe als auch der eigentlichen Korrekturstelle wird geprüft. Bei Abweichung kurze Hörprobe wählen.
+- Abstimmung erst nach tatsächlichem Anhören der Korrekturstelle beider Varianten; Kontext, Sprünge und wiederholte identische Fragmente zählen nicht. Kein neuer Master, keine Filteränderung.
+
 ## 4.3.0 – Nachvollziehbare Automatik-Prüfberichte
 
 - Benchmark dokumentiert auch verworfene Kandidaten, gemessene Zeitfenster und Warnungen, vollständige Klangberichte (sofern verfügbar), Abschlusskontroll-Messwerte und Anzahl möglicher Abschnittshörtests.

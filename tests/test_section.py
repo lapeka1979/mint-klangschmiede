@@ -13,7 +13,8 @@ from klangschmiede.adaptive import BASELINE, Candidate, evaluate_windows, measur
 from klangschmiede.blind import BlindSession, PreferenceStore
 from klangschmiede.comparison import render_comparison
 from klangschmiede.engine import PRESETS, EngineError
-from klangschmiede.section import APPROVED, CONFIRMED, sections, prepare_section, render_approved
+from klangschmiede.section import (APPROVED, CONFIRMED, Section, sections, prepare_section, render_approved,
+                                 context_bounds, credit_target)
 
 
 class SectionTest(unittest.TestCase):
@@ -26,6 +27,32 @@ class SectionTest(unittest.TestCase):
         self.assertEqual(grouped[0].profile,'demud=10;tame_highs=20')
         c.eligible_windows.pop()
         self.assertEqual(sections(adaptive),[])
+
+    def test_context_stops_at_other_corrections_and_song_boundaries(self):
+        before=Section((("demud",2.,4.,10),))
+        target=Section((("demud",8.,10.,10),))
+        after=Section((("tame_highs",11.,13.,20),))
+        groups=(before,target,after)
+        self.assertEqual(context_bounds(target,groups,0,20,5),(4.,11.))
+        self.assertEqual(context_bounds(before,groups,0,20,5),(0.,8.))
+        self.assertEqual(context_bounds(after,groups,0,14,5),(10.,14.))
+        self.assertEqual(context_bounds(target,groups,0,20,0),(8.,10.))
+        with self.assertRaises(EngineError):
+            context_bounds(target,groups,0,9,5)
+        with self.assertRaises(EngineError):
+            context_bounds(target,groups,0,20,6)
+        with self.assertRaises(EngineError):
+            context_bounds(target,groups,0,20,float("nan"))
+
+    def test_playback_credit_only_unique_target_not_context_or_seek(self):
+        bounds=(1_000_000,3_000_000)
+        heard=[]
+        for a,b in [(0,500_000),(500_000,900_000),(900_000,1_100_000),
+                    (1_100_000,1_400_000),(1_100_000,1_400_000),
+                    (1_400_000,2_900_000),(2_900_000,3_200_000),
+                    (3_200_000,2_000_000),(None,2_000_000)]:
+            heard=credit_target(heard,a,b,bounds)
+        self.assertEqual(heard,[(1_000_000,1_400_000),(2_900_000,3_000_000)])
 
     def test_votes_count_distinct_files_not_windows(self):
         windows = {('demud',2.,4.):10,('demud',6.,8.):10}
@@ -79,6 +106,18 @@ class SectionTest(unittest.TestCase):
                 finally:
                     local.cleanup()
                 self.assertFalse(Path(local.folder).exists())
+                with patch('klangschmiede.comparison.master_file',side_effect=AssertionError('no new master')):
+                    context = prepare_section(result,second,context_seconds=5)
+                try:
+                    self.assertAlmostEqual(context.source_start,4.)
+                    self.assertAlmostEqual(context.seconds,10.,places=2)
+                    self.assertEqual(context.target_bounds,(4.,6.))
+                    self.assertLessEqual(max(context.target_levels)-min(context.target_levels),.3)
+                    self.assertLessEqual(max(context.session.levels)-min(context.session.levels),.3)
+                    self.assertEqual(context.section,second)
+                    self.assertEqual(context.session.strengths['high'],second.profile)
+                finally:
+                    context.cleanup()
                 with self.assertRaisesRegex(EngineError,'Keine persönlich'):
                     render_approved(result,{first:False,second:None})
                 reduced = render_approved(result,{first:False,second:True})
@@ -102,7 +141,7 @@ class SectionTest(unittest.TestCase):
                     self.assertEqual(set(item.comparison.clips),{ORIGINAL,"high"})
                     self.assertEqual(item.review_sections,(first,second))
                     with patch("klangschmiede.comparison.master_file",side_effect=AssertionError("no new master")):
-                        local = item.prepare_section(second,shuffle=lambda names:names.reverse())
+                        local = item.prepare_section(second,shuffle=lambda names:names.reverse(),context_seconds=5)
                     try:
                         self.assertLessEqual(max(local.session.levels)-min(local.session.levels),.3)
                         item.review_character = "neutral-v1"
