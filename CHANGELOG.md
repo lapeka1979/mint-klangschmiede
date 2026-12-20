@@ -1,5 +1,12 @@
 # Änderungsprotokoll
 
+## 4.2.0 – Gesang bewusst im Blindvergleich bewerten
+
+- Optionales unabhängiges Urteil zur Natürlichkeit des Gesangs an jeder korrigierten Klangstelle; erst nach Anhören beider anonymen Varianten aktiv.
+- Nicht hörbar/nicht beurteilbar ist ausdrücklich möglich und liefert keine Gesangsevidenz. Ein wiederholtes Urteil ersetzt das vorherige derselben Stelle.
+- Gesangspräferenzen lokal separat speichern. Erst mindestens drei andere Dateien desselben Formats, Klangcharakters und exakten Abschnittprofils mit zwei Dritteln für die Format-Referenz können eine Korrektur für zukünftige Songs ablehnen. Positive Gesangsurteile allein erhöhen keine Korrektur.
+- Aktueller Master bleibt unverändert; Expertendialog, KI-Spurtrennung und Klangfilter unverändert.
+
 ## 4.1.0 – Reproduzierbarer Automatik-Benchmark
 
 - Lokales Prüfwerkzeug für unterschiedliche messbare Klangcharaktere und eigene Audiodateien.

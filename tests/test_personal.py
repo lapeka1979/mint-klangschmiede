@@ -172,6 +172,38 @@ class PersonalTest(unittest.TestCase):
         self.assertFalse(apply_preferences(self.result,self.store,"current"))
         self.assertEqual(self.result.recommended,"20")
 
+    def test_voice_veto_overrides_general_preference_but_only_with_independent_files(self):
+        from klangschmiede.adaptive import BASELINE
+        from klangschmiede.section import Section
+        self.pv.exports[BASELINE] = "reference"
+        sec = Section((("tame_highs",2.,4.,20),))
+        def vote(song,voice,character="rhythmic-v1",fmt="wav"):
+            session=BlindSession((BASELINE,"20"),(-16,-16),{BASELINE:0,"20":sec.profile},song,fmt)
+            preview=SimpleNamespace(session=session,section=sec)
+            self.store.record_easy_section(preview,session.reveal(1),character,voice)
+        vote("a","original")
+        vote("b","original")
+        vote("other-char","original","neutral-v1")
+        vote("other-format","original",fmt="mp3")
+        vote("current","original")
+        self.assertNotIn("Gesangsschutz aus Blindhörurteilen",apply_preferences(self.result,self.store,"current"))
+        self.assertEqual(self.result.recommended,"20")
+        vote("c","equal")
+        self.assertIn("Gesangsschutz aus Blindhörurteilen",apply_preferences(self.result,self.store,"current"))
+        self.assertEqual(self.result.recommended,"10")
+
+    def test_positive_voice_opinion_does_not_promote_a_correction(self):
+        from klangschmiede.adaptive import BASELINE
+        from klangschmiede.section import Section
+        self.pv.exports[BASELINE] = "reference"
+        sec=Section((("tame_highs",2.,4.,10),))
+        for song in ("a","b","c"):
+            session=BlindSession((BASELINE,"10"),(-16,-16),{BASELINE:0,"10":sec.profile},song)
+            preview=SimpleNamespace(session=session,section=sec)
+            self.store.record_easy_section(preview,session.reveal(None),"rhythmic-v1","proposal")
+        self.assertIn("noch keine eindeutige Präferenz",apply_preferences(self.result,self.store,"current"))
+        self.assertEqual(self.result.recommended,"20")
+
     def test_easy_applies_profile_but_optout_keeps_default(self):
         self.votes("tame_highs=10","proposal")
         with patch("klangschmiede.easy.render_adaptive",return_value=self.result) as render, \

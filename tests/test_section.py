@@ -108,8 +108,9 @@ class SectionTest(unittest.TestCase):
                         item.review_character = "neutral-v1"
                         store = PreferenceStore(Path(folder)/"prefs.sqlite")
                         winner = local.session.reveal(0)
-                        self.assertTrue(item.rate_section(store,local,winner))
-                        self.assertEqual(item.section_ratings[second],"Vorschlag")
+                        self.assertTrue(item.rate_section(store,local,winner,"original"))
+                        self.assertEqual(store.voice_counts("wav"),{"tame_highs=20":{"original":1}})
+                        self.assertEqual(item.section_ratings[second],"Vorschlag · Gesang: Format-Referenz natürlicher")
                         self.assertEqual(store.easy_counts("wav"),{"tame_highs=20":{"proposal":1}})
                         self.assertTrue(item.can_save)
                         src.write_bytes(b"changed")

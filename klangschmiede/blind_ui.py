@@ -1,11 +1,13 @@
 """GTK-Dialog: anonyme Varianten abspielen, erst nach Wahl aufdecken."""
 from gi.repository import Gtk
+from .blind import voice_rating_from_selection
 
 
 class BlindWindow(Gtk.Window):
-    def __init__(self, parent, session, comparison, on_vote, on_close, section_label=None):
+    def __init__(self, parent, session, comparison, on_vote, on_close, section_label=None, voice_review=False):
         super().__init__(title="Blindhörvergleich", transient_for=parent, modal=True)
-        self.set_default_size(520, 460)
+        self.set_default_size(520, 550 if voice_review else 460)
+        self.voice_review = voice_review
         self.session = session
         self.comparison = comparison
         self.on_vote = on_vote
@@ -62,6 +64,13 @@ class BlindWindow(Gtk.Window):
         self.tie.set_group(group)
         self.tie.set_sensitive(False)
         box.append(self.tie)
+        if voice_review:
+            box.append(Gtk.Label(label="Gesang: Welche Variante klingt natürlicher? (optional)",xalign=0,wrap=True))
+            self.voice_select = Gtk.DropDown.new_from_strings([
+                "Nicht hörbar / nicht beurteilbar","Variante 1","Variante 2","Gleich natürlich"])
+            self.voice_select.set_selected(0)
+            self.voice_select.set_sensitive(False)
+            box.append(self.voice_select)
         self.status = Gtk.Label(label="Noch keine Variante gehört.", xalign=0, wrap=True)
         box.append(self.status)
         actions = Gtk.Box(spacing=8)
@@ -133,6 +142,8 @@ class BlindWindow(Gtk.Window):
         ready = len(self.heard) == len(self.session.names)
         for radio in [*self.radios, self.tie]:
             radio.set_sensitive(ready)
+        if self.voice_review:
+            self.voice_select.set_sensitive(ready)
         self._update_vote()
         self.status.set_text(f"{len(self.heard)} von {len(self.session.names)} Varianten gehört.")
 
@@ -146,6 +157,7 @@ class BlindWindow(Gtk.Window):
                 or not any(r.get_active() for r in [*self.radios, self.tie])):
             return
         choice = next((i for i, r in enumerate(self.radios) if r.get_active()), None)
+        voice_selection = self.voice_select.get_selected() if self.voice_review else 0
         winner = self.session.reveal(choice)
         self._stop()
         self.vote_button.set_sensitive(False)
@@ -154,7 +166,12 @@ class BlindWindow(Gtk.Window):
         for i, name in enumerate(self.session.names):
             self.buttons[i].set_label(f"▶ {i+1}: {name}")
         self.info.set_text("Auflösung: " + ("Keine Präferenz" if winner is None else winner))
-        self.status.set_text(self.on_vote(self.session, winner))
+        if self.voice_review:
+            self.voice_select.set_sensitive(False)
+            voice = voice_rating_from_selection(self.session,voice_selection)
+            self.status.set_text(self.on_vote(self.session,winner,voice))
+        else:
+            self.status.set_text(self.on_vote(self.session, winner))
 
     def _close(self, *_args):
         self._stop()

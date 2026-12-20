@@ -76,7 +76,16 @@ def apply_preferences(result, store, digest):
     fmt = result.comparison.format
     evidence = store.easy_counts(fmt,exclude=digest,character=character)
     whole_evidence = store.easy_counts(fmt,exclude=digest,character=character,include_sections=False)
+    voice_evidence = store.voice_counts(fmt,exclude=digest,character=character)
+    def voice_veto(c):
+        # Only exact independent section profiles transfer. A preference for
+        # a processed voice never increases correction strength.
+        votes = voice_evidence.get(profile_token(c),{}) if section_eligible(result,c) else {}
+        n = sum(votes.values())
+        return n >= MIN_SONGS and votes.get("original",0)*3 >= 2*n
     def preference(c):
+        if voice_veto(c):
+            return -1
         token = profile_token(c)
         votes = (evidence if section_eligible(result,c) else whole_evidence).get(token,{})
         n = sum(votes.values())
@@ -105,6 +114,8 @@ def apply_preferences(result, store, digest):
     else:
         result.recommended = PEAK_ONLY if any(c.name==PEAK_ONLY and c.status=="Kandidat für Pegelschutz"
                                                 for c in result.candidates) else None
+    vocal_note = " Gesangsschutz aus Blindhörurteilen: Format-Referenz häufiger natürlicher bewertet." if voice_veto(default) else ""
     result.reason = (f"Persönliches Hörprofil ({label}): bereits geprüfte schonendere Alternative gewählt."
                      if chosen else f"Persönliches Hörprofil ({label}): diese Korrektur häufiger abgelehnt; Pegelschutz oder Original bevorzugt.")
+    result.reason += vocal_note
     return result.reason

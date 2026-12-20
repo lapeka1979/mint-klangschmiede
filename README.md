@@ -722,3 +722,29 @@ und gleichförmige Eigenschaften, lokale Höhenabweichungen, Spitzenpegel und
 Stille ab. Sie sind keine Musikgenres und kein subjektiver Hörtest. Für
 Disco Polo, Techno und andere Stile sind zusätzliche echte Aufnahmen und
 bewusste Hörurteile nötig. Die Filter und Erkennungsschwellen bleiben gleich.
+
+
+## Version 4.2 – Gesang im Blindhörvergleich
+
+Im optionalen Vergleich einzelner Klangstellen erscheint zusätzlich zur
+allgemeinen Klangpräferenz die Frage „Welche Variante klingt natürlicher?“
+für den Gesang. Die Auswahl ist erst verfügbar, nachdem beide anonymen
+Varianten angehört wurden. Kein hörbarer Gesang oder keine sichere
+Beurteilung ist als eigene Option möglich. Die Zuordnung zur unbearbeiteten
+Formatreferenz und zum Vorschlag wird erst nach der Abstimmung aufgedeckt.
+
+Gesangsurteile werden getrennt von der allgemeinen Präferenz lokal
+gespeichert. Wiederholte bzw. widersprüchliche Abschnittsurteile zählen
+pro Datei und exaktem Profil höchstens einmal. Nicht beurteilbare Stellen
+liefern keine Evidenz. Erst mindestens drei andere Dateien im gleichen
+Klangcharakter und Zielformat mit mindestens zwei Dritteln für die
+natürlicher empfundene Formatreferenz können einen bereits technisch
+geprüften Korrekturplan ablehnen. Das gilt nur für Pläne mit identischem
+EQ-Profil in jeder unabhängigen Korrekturgruppe. Eine positive
+Gesangsbewertung allein führt dagegen zu keiner stärkeren Korrektur.
+
+Der aktuelle Vorschlag und die Speicherentscheidung bleiben unverändert.
+Es gibt keine automatische Erkennung subjektiver Stimmqualität und keine
+neuen Klangfilter. Die neue Tabelle wird bei Bedarf erzeugt; ältere
+Hörurteile bleiben unverändert, und „Hörprofil löschen“ entfernt auch
+die Gesangsurteile.

@@ -43,6 +43,21 @@ class BlindSession:
         return self.winner
 
 
+def voice_rating_from_selection(session: BlindSession, selected: int) -> str | None:
+    """Map a blinded dropdown selection only after the general vote is revealed."""
+    if (not session.voted or len(session.names) != 2 or not session.strengths
+            or set(session.strengths) != set(session.names)
+            or sum(v == 0 for v in session.strengths.values()) != 1):
+        raise ValueError("Keine gültige aufgedeckte Zweierbewertung.")
+    if selected == 0:
+        return None  # no audible voice / not judgeable
+    if selected == 3:
+        return "equal"
+    if selected not in (1, 2):
+        raise ValueError("Ungültige Gesangsbewertung.")
+    return "original" if session.strengths[session.names[selected-1]] == 0 else "proposal"
+
+
 def fingerprint(path: str) -> str:
     """Nur den Hash speichern, keine Dateinamen oder Audioinhalte."""
     digest = hashlib.sha256()
@@ -163,6 +178,11 @@ class PreferenceStore:
                 profile TEXT NOT NULL, choice TEXT NOT NULL CHECK(choice IN ('original','proposal','equal')),
                 character TEXT NOT NULL,
                 PRIMARY KEY(song_hash,format,section))""")
+            conn.execute("""CREATE TABLE IF NOT EXISTS easy_voice_votes (
+                song_hash TEXT NOT NULL, format TEXT NOT NULL, section TEXT NOT NULL,
+                profile TEXT NOT NULL, choice TEXT NOT NULL CHECK(choice IN ('original','proposal','equal')),
+                character TEXT NOT NULL,
+                PRIMARY KEY(song_hash,format,section))""")
             # Preserve old votes without inferring character from their hashes.
             # Serialize schema upgrades and re-check under the write lock.
             if "character" not in {r[1] for r in conn.execute("PRAGMA table_info(easy_votes)")}:
@@ -232,17 +252,27 @@ class PreferenceStore:
             conn.execute("INSERT OR REPLACE INTO easy_votes (song_hash,format,profile,choice,character) VALUES (?,?,?,?,?)",
                          (song_hash,fmt,profile,choice,character))
 
-    def record_easy_section(self, preview, winner, character):
+    def record_easy_section(self, preview, winner, character, voice_choice=None):
         session = preview.session
         if (character not in PREFERENCE_CHARACTER_LABELS or character == "unclassified"
                 or not session.voted or not session.song_hash or winner != session.winner
                 or not session.strengths or len(session.names) != 2):
             return False
+        if voice_choice not in (None,"original","proposal","equal"):
+            raise ValueError("Ungültige Gesangsbewertung.")
         choice = "equal" if winner is None else ("original" if session.strengths[winner] == 0 else "proposal")
         section = json.dumps(preview.section.windows, separators=(",", ":"))
         with closing(self._open()) as conn, conn:
             conn.execute("INSERT OR REPLACE INTO easy_section_votes VALUES (?,?,?,?,?,?)",
                          (session.song_hash,session.format,section,preview.section.profile,choice,character))
+            if voice_choice is None:
+                # A new explicitly unjudgeable review supersedes any previous
+                # voice judgement on exactly the same section and format.
+                conn.execute("DELETE FROM easy_voice_votes WHERE song_hash=? AND format=? AND section=?",
+                             (session.song_hash,session.format,section))
+            else:
+                conn.execute("INSERT OR REPLACE INTO easy_voice_votes VALUES (?,?,?,?,?,?)",
+                             (session.song_hash,session.format,section,preview.section.profile,voice_choice,character))
         return True
 
     def _easy_rows(self, fmt, exclude="", character=None, include_sections=True):
@@ -272,6 +302,40 @@ class PreferenceStore:
             counts.setdefault(profile,Counter())[choice] += 1
         return counts
 
+    def _voice_rows(self, fmt, exclude="", character=None):
+        if not self.path.exists():
+            return []
+        query = "SELECT song_hash,character,profile,choice FROM easy_voice_votes WHERE format=? AND song_hash<>?"
+        args = (fmt,exclude)
+        if character is not None:
+            query += " AND character=?"
+            args += (character,)
+        with closing(self._open()) as conn:
+            return conn.execute(query,args).fetchall()
+
+    def voice_counts(self, fmt, exclude="", character=None):
+        # At most one independent judgement per file/profile. Conflicting
+        # sections are inconclusive; unjudgeable sections are not evidence.
+        groups = {}
+        for song,_,profile,choice in self._voice_rows(fmt,exclude,character):
+            groups.setdefault((song,profile),set()).add(choice)
+        counts = {}
+        for (_,profile),choices in groups.items():
+            choice = next(iter(choices)) if len(choices)==1 else "equal"
+            counts.setdefault(profile,Counter())[choice] += 1
+        return counts
+
+    def voice_summary(self, fmt):
+        rows = self._voice_rows(fmt)
+        if not rows:
+            return "Gesang: noch keine beurteilbaren Blindhörurteile."
+        lines = ["Gesang (separat; nur Schutz vor als unnatürlich empfundenen Korrekturen):"]
+        for character in sorted({r[1] for r in rows}):
+            lines.append(PREFERENCE_CHARACTER_LABELS[character] + ":")
+            for profile,votes in sorted(self.voice_counts(fmt,character=character).items()):
+                lines.append(f"{preference_label(profile)}: Format-Referenz {votes['original']}, Vorschlag {votes['proposal']}, gleich/uneindeutig {votes['equal']}.")
+        return "\n".join(lines)
+
     def easy_summary(self, fmt):
         rows = self._easy_rows(fmt)
         groups = {}
@@ -284,7 +348,7 @@ class PreferenceStore:
             for profile,songs in sorted(profiles.items()):
                 votes = Counter(next(iter(v)) if len(v)==1 else "equal" for v in songs.values())
                 lines.append(f"{preference_label(profile)}: Original {votes['original']}, Vorschlag {votes['proposal']}, gleich gut {votes['equal']} (inkl. widersprüchlicher Urteile).")
-        return "\n".join(lines)
+        return "\n".join(lines) + "\n" + self.voice_summary(fmt)
 
     def clear(self):
         if self.path.exists():
@@ -293,6 +357,7 @@ class PreferenceStore:
                 conn.execute("DELETE FROM section_votes")
                 conn.execute("DELETE FROM easy_votes")
                 conn.execute("DELETE FROM easy_section_votes")
+                conn.execute("DELETE FROM easy_voice_votes")
 
     def summary(self, fmt: str, adaptive=None) -> str:
         counts = self.counts(fmt)

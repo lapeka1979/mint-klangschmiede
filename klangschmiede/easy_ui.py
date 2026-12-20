@@ -384,12 +384,13 @@ class EasyPage(Gtk.ScrolledWindow):
             local.cleanup()
             return
         from .blind_ui import BlindWindow
-        def vote(session,winner):
+        def vote(session,winner,voice_choice):
             try:
-                saved = item.rate_section(parent.preferences,local,winner)
+                saved = item.rate_section(parent.preferences,local,winner,voice_choice)
                 self._refresh_section_list()
                 parent._refresh_preferences()
-                return ("Lokal für zukünftige Prüfungen gespeichert." if saved else "Nur für diese Sitzung bewertet.") + " Aktueller Vorschlag unverändert."
+                voice_note = " Format-Referenz beim Gesang bevorzugt; höre den Vorschlag noch einmal kritisch an." if voice_choice=="original" else ""
+                return ("Lokal für zukünftige Prüfungen gespeichert." if saved else "Nur für diese Sitzung bewertet.") + voice_note + " Aktueller Vorschlag unverändert."
             except (EngineError,OSError,sqlite3.Error,ValueError) as exc:
                 return f"Hörurteil nicht gespeichert: {exc}"
         def close():
@@ -398,7 +399,7 @@ class EasyPage(Gtk.ScrolledWindow):
             self._refresh()
         try:
             parent.blind_window = BlindWindow(parent,local.session,local,vote,close,
-                                               section_label=local.section.label)
+                                               section_label=local.section.label,voice_review=True)
             parent.blind_window.present()
             self._refresh()
         except BaseException:

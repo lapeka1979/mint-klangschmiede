@@ -65,15 +65,19 @@ class BatchItem:
             raise EngineError("Kein bestätigter Klangabschnitt verfügbar.")
         return prepare_section_from_comparison(self.comparison,self.suggestion,section,shuffle)
 
-    def rate_section(self, store, preview, winner):
+    def rate_section(self, store, preview, winner, voice_choice=None):
         if (not self.comparison or preview.section not in self.review_sections
                 or not preview.session.voted or winner != preview.session.winner
                 or set(preview.session.names) != {BASELINE,self.suggestion}
                 or source_identity(self.source) != self.comparison.source_identity):
             raise EngineError("Abschnitt oder Quelldatei verändert; Urteil nicht gespeichert.")
         choice = "Gleich gut" if winner is None else ("Original" if winner == BASELINE else "Vorschlag")
-        saved = bool(self.review_character and store.record_easy_section(preview,winner,self.review_character))
-        self.section_ratings[preview.section] = choice
+        if voice_choice not in (None,"original","proposal","equal"):
+            raise EngineError("Ungültige Gesangsbewertung.")
+        saved = bool(self.review_character and store.record_easy_section(preview,winner,self.review_character,voice_choice))
+        voice_label = {None:"nicht beurteilt","original":"Format-Referenz natürlicher",
+                       "proposal":"Vorschlag natürlicher","equal":"gleich natürlich"}[voice_choice]
+        self.section_ratings[preview.section] = choice + (" · Gesang: " + voice_label if voice_choice is not None else "")
         return saved
 
     @property
