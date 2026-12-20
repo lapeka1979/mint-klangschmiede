@@ -505,3 +505,29 @@ Nach einem Programmneustart ist der Cache leer. Bei mehreren Songs zeigt der
 Fortschritt nach der ersten erfolgreichen Prüfung eine grobe Restzeit an.
 Unterschiedliche Songlängen, Korrekturbedarf und optionale KI können die Dauer
 stark verändern; die Schätzung ist keine Zeitgarantie.
+
+
+## Version 3.3 – Verständliche Qualitätsdiagnose
+
+Nach der automatischen Prüfung zeigt **Was wurde im Song erkannt?** einen
+optionalen, allgemeinverständlichen Bericht je Song. Er nutzt die bereits
+ermittelte Diagnose, auch wenn kein Master vorgeschlagen wird. Zeitangaben
+beziehen sich auf den ganzen Song und nicht nur die A/B-Hörprobe.
+
+- Pegelreserve und geringe Dynamik nach den bestehenden Messschwellen.
+- Kurze breitbandige oder schmalbandige Höhenereignisse (z. B. Zischlaute,
+  Becken oder Resonanzen), maximal drei zeitlich verteilte Beispiele je Typ.
+- Flache Spitzen: mindestens drei benachbarte dekodierte Samples desselben Kanals
+  nahe Vollaussteuerung (Betrag ≥0,999, benachbarte Differenz ≤0,00001),
+  höchstens ein repräsentativer Hinweis je Sekundenblock. Wenn für die
+  Diagnose resampelt wurde, wird diese Prüfung nicht durchgeführt.
+- Kurze Fast-Stille: 30–250 ms mit RMS ≤−80 dBFS, davor und danach jeweils
+  100 ms mit in jedem 10-ms-Fenster RMS ≥−45 dBFS. Absichtliche Schnitte
+  können gleich aussehen; Ein- und Auslauf werden nicht markiert.
+
+Die Ergebnisse sind Hinweise und keine Klangnote, kein Nachweis von
+KI-Artefakten oder abgeschnittenen Wellenformen. Ein geringerer Pegel
+repariert verzerrte Samples nicht. Die Automatik verwendet dafür keine
+zusätzlichen Filter oder KI-Modelle; automatische Korrekturen und ihr
+Qualitätsschutz sind unverändert. Die optionale Demucs-Spurdiagnose bleibt
+separat verfügbar.

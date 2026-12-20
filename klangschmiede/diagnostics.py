@@ -115,6 +115,51 @@ class Region:
     excess_db: float
 
 
+@dataclass(frozen=True)
+class TechnicalHint:
+    kind: str
+    start: float
+    end: float
+
+
+def _quiet_gaps(rows):
+    """30–250 ms of near-silence surrounded by active audio, not intentionality."""
+    if len(rows) < 23:
+        return []
+    arr = np.asarray(rows)
+    starts, ends, energy = arr.T
+    quiet = energy <= 1e-8  # -80 dBFS RMS
+    hints = []
+    first = None
+    for i, hit in enumerate(np.r_[quiet, False]):
+        contiguous = i == 0 or i == len(quiet) or abs(starts[i]-ends[i-1]) < .001
+        if first is not None and (not hit or not contiguous):
+            duration = ends[i-1]-starts[first]
+            if (.03-1e-6 <= duration <= .25+1e-6 and first >= 10 and i+10 <= len(quiet)
+                    and np.all(energy[first-10:first] >= 10**(-45/10))
+                    and np.all(energy[i:i+10] >= 10**(-45/10))
+                    and np.all(np.abs(starts[first-9:i+10]-ends[first-10:i+9]) < .001)):
+                hints.append(TechnicalHint("quiet_gap",float(starts[first]),float(ends[i-1])))
+            first = None
+        if hit and first is None:
+            first = i
+    return hints
+
+
+def _flat_peak(block, rate, start):
+    """At least three adjacent nearly identical, near-full-scale samples on one channel."""
+    if len(block) < 3:
+        return None
+    near = np.abs(block) >= .999
+    step = (np.abs(np.diff(block,axis=0)) <= 1e-5) & near[:-1] & near[1:]
+    indices = np.flatnonzero(np.any(step[:-1] & step[1:],axis=1))
+    if len(indices):
+        # One representative time per second rather than thousands of runs.
+        i = int(indices[0])
+        return TechnicalHint("flat_peak",(start+i)/rate,(start+i+3)/rate)
+    return None
+
+
 @dataclass
 class Diagnosis:
     seconds: float
@@ -126,6 +171,8 @@ class Diagnosis:
     rms_spread_db: float | None = None
     dark_share: float | None = None
     short_supported: bool = False
+    technical: list[TechnicalHint] = field(default_factory=list)
+    peak_samples_supported: bool = False
 
     def correction_regions(self) -> dict[str, tuple[tuple[float, float], ...]]:
         return {key: tuple((r.start, r.end) for r in self.regions if r.band == key)
@@ -186,16 +233,24 @@ class Diagnosis:
                 lines.append("Keine kurzen Höhenmuster nach diesen Schwellen erkannt.")
         else:
             lines.append("Kurzzeitanalyse der 5–10-kHz-Höhen nicht verfügbar (zu niedrige Abtastrate oder zu wenig Signal).")
+        for kind, label in (("flat_peak","Nahe Vollaussteuerung mit flachen Spitzen"),
+                            ("quiet_gap","Kurze Fast-Stille zwischen aktiven Stellen")):
+            events = [h for h in self.technical if h.kind == kind]
+            if events:
+                lines.append(f"{label}: {len(events)} Messhinweise; Beispiele " +
+                             ", ".join(f"{h.start:.2f} s" for h in events[:10]) + ".")
         lines.append("Keine gesicherte Diagnose von KI-Flirren, Stimmen, Verzerrung oder Überkompression. "
                      "Instrumente und Arrangement können dieselben Messwerte erzeugen; relative Ausreißer erkennen "
                      "keine konstanten Probleme. Absolute Hinweise sind keine Qualitätsbewertung.")
         return "\n".join(lines)
 
 
-def inspect_samples(x: np.ndarray, rate: int, level: Analysis | None = None) -> Diagnosis:
+def inspect_samples(x: np.ndarray, rate: int, level: Analysis | None = None,
+                    native_samples: bool = True) -> Diagnosis:
     if x.ndim != 2 or not len(x) or rate < 1:
         raise EngineError("Keine gültigen Audiodaten für die Klangdiagnose.")
     total, peaks, powers, ends, short_rows = [], [], [], [], []
+    quiet_rows, technical = [], []
     nfft = min(4096, rate)
     if nfft < 32:
         raise EngineError("Abtastrate für die Klangdiagnose zu niedrig.")
@@ -208,6 +263,19 @@ def inspect_samples(x: np.ndarray, rate: int, level: Analysis | None = None) -> 
         block = x[start:start+rate].astype(np.float64)
         if not np.all(np.isfinite(block)):
             raise EngineError("Ungültige Audio-Samples in Klangdiagnose.")
+        size = round(rate*.01)
+        if size >= 1:
+            n_frames = len(block)//size
+            frames = block[:n_frames*size].reshape(n_frames,size,block.shape[1])
+            rms = np.mean(frames**2,axis=(1,2))
+            times = (start+np.arange(n_frames)*size)/rate
+            quiet_rows.extend(zip(times,times+size/rate,rms))
+        if native_samples:
+            # Include two preceding samples to recognize a plateau crossing a block boundary.
+            edge = max(0,start-2)
+            event = _flat_peak(x[edge:min(len(x),start+rate)],rate,edge)
+            if event is not None:
+                technical.append(event)
         if len(block) < rate / 2:  # sehr kurzes Restfenster nicht klassifizieren
             break
         total.append(float(np.mean(block**2)))
@@ -217,14 +285,16 @@ def inspect_samples(x: np.ndarray, rate: int, level: Analysis | None = None) -> 
         power = psd.mean(axis=1)
         powers.append([float(power[m].sum() / max(power.sum(), 1e-30)) for m in masks.values()])
         short_rows.extend(_short_features(block, rate, start))
+    technical.extend(_quiet_gaps(quiet_rows))
+    technical.sort(key=lambda h:h.start)
     seconds = len(x)/rate
     if not total:
-        return Diagnosis(seconds, [], 0, None, level)
+        return Diagnosis(seconds, [], 0, None, level, technical=technical, peak_samples_supported=native_samples)
     energies = np.asarray(total)
     active = energies >= max(10**(-65/10), float(energies.max()) * 10**(-35/10))
     n = int(active.sum())
     if not n:
-        return Diagnosis(seconds, [], 0, None, level)
+        return Diagnosis(seconds, [], 0, None, level, technical=technical, peak_samples_supported=native_samples)
     crest = float(20*np.log10(max(np.asarray(peaks)[active])/np.sqrt(energies[active].mean())))
     rel = 10*np.log10(np.maximum(np.asarray(powers), 1e-20))
     regions = []
@@ -255,17 +325,18 @@ def inspect_samples(x: np.ndarray, rate: int, level: Analysis | None = None) -> 
         dark = float(np.mean(np.asarray(powers)[active][:,indices].sum(axis=1) < 10**(-25/10)))
     short_energies = np.asarray([row[2] for row in short_rows])
     short_supported = bool(len(short_energies) and np.count_nonzero(short_energies >= max(10**(-65/10),float(short_energies.max())*10**(-35/10))) >= 60)
-    return Diagnosis(seconds, regions, n, crest, level, _short_hints(short_rows),spread,dark,short_supported)
+    return Diagnosis(seconds, regions, n, crest, level, _short_hints(short_rows),spread,dark,short_supported,technical,native_samples)
 
 
 def inspect(path: str) -> Diagnosis:
-    rate = min(48000, native_sample_rate(path))
+    native = native_sample_rate(path)
+    rate = min(48000, native)
     channels = native_channels(path)
     if rate <= 0 or channels <= 0:
         raise EngineError("Audioformat konnte nicht bestimmt werden.")
     # Bei Mehrkanalquellen alle Kanäle gemeinsam energetisch auswerten.
     x = decode(path, rate, channels=channels)
-    result = inspect_samples(x, rate)
+    result = inspect_samples(x, rate, native_samples=rate==native)
     del x
     result.level = analyze(path)
     return result
@@ -311,7 +382,7 @@ def cached_inspect(path: str) -> tuple[Diagnosis, bool]:
     result = inspect(path)
     check()
     # Do not keep arbitrarily large diagnostics (e.g. hours of audio).
-    if len(result.regions) + len(result.hints) <= 10000:
+    if len(result.regions) + len(result.hints) + len(result.technical) <= 10000:
         with _cache_lock:
             _cache[key] = deepcopy(result)
             _cache.move_to_end(key)

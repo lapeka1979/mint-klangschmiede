@@ -41,6 +41,7 @@ class BatchItem:
     ai_note: str = ""
     saved_path: Path | None = None
     save_error: str = ""
+    quality_note: str = ""
 
     @property
     def can_save(self):
@@ -132,7 +133,7 @@ def compact_result(result):
                 shutil.move(str(src),dest)
             exports[name] = dest
         compact = replace(pv,folder=str(folder),clips=clips,exports=exports)
-        return BatchItem(pv.source,"suggested" if name else "original",result.message,compact,name,result.ai_note)
+        return BatchItem(pv.source,"suggested" if name else "original",result.message,compact,name,result.ai_note,quality_note=getattr(result,"quality_note",""))
     except BaseException:
         shutil.rmtree(folder,ignore_errors=True)
         raise

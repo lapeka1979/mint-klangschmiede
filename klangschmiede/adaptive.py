@@ -58,6 +58,7 @@ class AdaptiveResult:
     reason: str
     notes: list[str]
     regions: dict[str, tuple[tuple[float, float], ...]] = field(default_factory=dict)
+    diagnosis: diagnostics.Diagnosis | None = None
 
     def text(self) -> str:
         lines = [*self.notes, ""]
@@ -437,7 +438,7 @@ def render_adaptive(path: str, fmt: str = "wav", maximum: int = 35, start_fracti
                 raise Cancelled("Klangprüfung abgebrochen.")
             notes.append("Schnellprüfung: kein Master und keine Format-Referenz erzeugt; Original unverändert.")
             say("Original-Hörprobe bereit", 1.)
-            return AdaptiveResult(comparison, [], None, "Keine gezielte Korrektur vorgesehen.", notes)
+            return AdaptiveResult(comparison, [], None, "Keine gezielte Korrektur vorgesehen.", notes, diagnosis=diagnosis)
         except BaseException:
             comparison.cleanup()
             raise
@@ -499,6 +500,7 @@ def render_adaptive(path: str, fmt: str = "wav", maximum: int = 35, start_fracti
                 rep.advice = "Nur konstanter Pegelschutz; bei Klangabweichung Zielformat und Codec prüfen."
         if identity != source_identity(path):
             raise EngineError("Quelldatei wurde während des Vergleichs verändert.")
+        result.diagnosis = diagnosis
         say("Adaptiver Hörvergleich bereit", 1.0)
         return result
     except BaseException:

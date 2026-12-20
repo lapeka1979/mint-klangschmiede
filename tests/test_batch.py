@@ -34,7 +34,7 @@ class BatchTest(unittest.TestCase):
                       source_identity=source_identity(source))
         progress('done',1.)
         return SimpleNamespace(comparison=pv,suggestion='high' if proposal else None,message='checked',
-                               ai_note='AI unavailable' if ai else '',cleanup=pv.cleanup)
+                               ai_note='AI unavailable' if ai else '',quality_note='Hörhinweis für '+Path(source).name,cleanup=pv.cleanup)
 
     def test_sequential_dedup_failure_and_compact(self):
         duplicate=self.root/'link.wav';duplicate.hardlink_to(self.files[0])
@@ -49,6 +49,9 @@ class BatchTest(unittest.TestCase):
         try:
             self.assertEqual(run.call_count,3)
             self.assertEqual([i.status for i in batch.items],['suggested','error','original'])
+            self.assertIn('one.wav',batch.items[0].quality_note)
+            self.assertIn('three.wav',batch.items[2].quality_note)
+            self.assertFalse(batch.items[1].quality_note)
             self.assertEqual(progress,sorted(progress))
             self.assertEqual(progress[-1],1.)
             self.assertTrue(all(not p.exists() for p in self.work))

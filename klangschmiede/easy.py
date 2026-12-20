@@ -13,6 +13,7 @@ from .blind import LEVEL_TOLERANCE
 from .comparison import ORIGINAL, source_identity
 from .engine import Cancelled, EngineError, analyze, native_channels, _cancelled
 from .match import decode
+from .listening import beginner_report
 
 EASY_MAXIMUM = 20
 
@@ -96,6 +97,7 @@ class EasyResult:
     message: str
     ai: StemDiagnosis | None = None
     ai_note: str = ""
+    quality_note: str = ""
 
     @property
     def comparison(self):
@@ -150,7 +152,7 @@ def render_easy(src, fmt="wav", use_ai=False, progress=None):
         if source_identity(src)!=identity or result.comparison.source_identity!=identity:
             raise EngineError("Quelldatei wurde verändert. Bitte erneut prüfen.")
         say("Hörvergleich bereit",1.)
-        return EasyResult(result,name,msg,ai,note)
+        return EasyResult(result,name,msg,ai,note,beginner_report(getattr(result,"diagnosis",None)))
     except BaseException:
         if result:
             result.cleanup()

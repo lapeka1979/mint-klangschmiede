@@ -88,6 +88,12 @@ class EasyPage(Gtk.ScrolledWindow):
         self.ai_report.set_visible(False)
         self.ai_report.set_max_width_chars(64)
         root.append(self.ai_report)
+        self.quality_report = Gtk.Label(xalign=0,wrap=True,selectable=True)
+        self.quality_report.set_max_width_chars(64)
+        self.quality_details = Gtk.Expander(label="Was wurde im Song erkannt?")
+        self.quality_details.set_child(self.quality_report)
+        self.quality_details.set_visible(False)
+        root.append(self.quality_details)
         self.listen = Gtk.Box(spacing=8,homogeneous=True)
         self.original = Gtk.Button(label="Original hören")
         self.original.connect("clicked",lambda *_:self._play(ORIGINAL))
@@ -124,6 +130,7 @@ class EasyPage(Gtk.ScrolledWindow):
         self.install.set_sensitive(not self.busy)
         self.start.set_sensitive(bool(self.sources) and not self.busy)
         self.cancel.set_sensitive(self.busy)
+        self.quality_details.set_visible(bool(available and self.result.quality_note))
         self.batch_summary.set_visible(has_batch)
         self.batch_select.set_visible(has_batch)
         self.batch_select.set_sensitive(has_batch)
@@ -261,6 +268,8 @@ class EasyPage(Gtk.ScrolledWindow):
         self.source = item.source
         self.message.set_text(item.message + (f"\nSpeichern fehlgeschlagen: {item.save_error}" if item.save_error else "") +
                               (f"\nGespeichert: {item.saved_path}" if item.saved_path else ""))
+        self.quality_report.set_text(item.quality_note)
+        self.quality_details.set_expanded(False)
         self.ai_report.set_text(item.ai_note)
         self.ai_report.set_visible(bool(item.ai_note))
         pv = item.comparison

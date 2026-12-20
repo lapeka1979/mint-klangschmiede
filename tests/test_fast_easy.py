@@ -39,6 +39,8 @@ class FastEasyTest(unittest.TestCase):
             try:
                 render.assert_not_called()
                 self.assertIsNone(result.suggestion)
+                self.assertIn("Pegel:",result.quality_note)
+                self.assertIn("keine zusätzlichen Effekte",result.quality_note)
                 self.assertEqual(list(result.comparison.clips),[ORIGINAL])
                 self.assertFalse(result.comparison.exports)
                 self.assertFalse(result.comparison.matched)

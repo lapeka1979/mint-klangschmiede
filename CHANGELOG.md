@@ -1,5 +1,12 @@
 # Änderungsprotokoll
 
+## 3.3.0 – Verständliche Qualitätsdiagnose
+
+- Aufklappbarer Hörbericht in der Automatik für jeden geprüften Song, auch ohne Master-Vorschlag; vorhandene Diagnose wiederverwenden.
+- Messhinweise auf flache Spitzen nahe Vollaussteuerung in dekodierten Samples und kurze Fast-Stille zwischen aktiven Abschnitten; keine automatische Reparatur.
+- Zusätzlich verständliche Pegel-, Dynamik- und Höhenhinweise mit bis zu drei zeitlich verteilten Hörbeispielen je Ereignistyp.
+- Keine automatische Zuschreibung zu KI, Gesang oder Überkompression; keine zusätzlichen Effekte und keine Änderung der Kandidatenprüfung.
+
 ## 3.2.0 – Schnellere Automatik
 
 - Bei messbar ausreichend aktivem Song ohne EQ-Kandidat und mit ausreichender Spitzenreserve nur Original-Hörprobe erzeugen; keine vollständige Format-Referenz. MP3 und mögliche Korrekturkandidaten bleiben in der vollständigen Prüfung.
