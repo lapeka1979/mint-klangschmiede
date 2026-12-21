@@ -659,6 +659,7 @@ class Window(Gtk.ApplicationWindow):
             try:
                 self.out_dir = dlg.select_folder_finish(res).get_path()
                 self.dir_label.set_text(self.out_dir)
+                self.easy_page.refresh_destination()
             except GLib.Error:
                 pass
         dialog.select_folder(self, None, done)

@@ -1,5 +1,12 @@
 # Änderungsprotokoll
 
+## 4.5.0 – Automatik verständlicher bedienen
+
+- Ergebnisüberschrift und nächster Schritt je Status; technische Abschlusskontrolle aufklappbar, bei Sperre geöffnet. Optionale KI- und Hörprofil-Einstellungen zusammengefasst.
+- Tatsächlicher Ausgabeordner vor dem Speichern sichtbar und in der Automatik änderbar; Stapelbestätigung weist auch auf ungeprüfte Hörpräferenzen hin.
+- Allgemeine Hörbewertung erst nach gemessener, voneinander unabhängiger Wiedergabe beider Varianten statt bloßem Klick. Wiederholte Fragmente, Sprünge und Wiedergabefehler zählen nicht.
+- Filter, Diagnose und Exportprüfung unverändert.
+
 ## 4.4.0 – Hörvergleich mit musikalischem Kontext
 
 - In der Automatik optional bis zu fünf Sekunden unkorrektierter Kontext vor und nach einer Klangstelle (standardmäßig aktiv). Grenzen sind benachbarte Korrekturgruppen und Songenden.

@@ -780,3 +780,22 @@ angehörte Teile der Korrekturstelle zählen zur Freigabe der Bewertung
 Abspielen desselben Fragments liefern keine zusätzlichen Hörsekunden.
 Die Experten-Abschnittsauswahl bleibt kurz. Bewertung und Hörprofil
 beziehen sich weiterhin ausschließlich auf dieselbe Korrekturgruppe.
+
+
+## Version 4.5 – Verständliche Automatik
+
+KI und persönliches Hörprofil liegen unter optionalen Einstellungen. Das
+Ergebnis zeigt einen klaren Status und nächsten Schritt. Die vollständige
+technische Abschlusskontrolle bleibt aufklappbar und wird bei Sperre
+automatisch geöffnet. Bei speicherbaren Vorschlägen steht der tatsächliche
+Zielordner inklusive Vergleichsunterordner direkt vor der Speicheraktion;
+er kann dort geändert werden. Stapelspeichern erfordert weiterhin eine
+Bestätigung und weist darauf hin, dass auch noch nicht gehörte Vorschläge
+gespeichert werden können.
+
+Allgemeine persönliche Hörurteile sind erst nach tatsächlicher Wiedergabe
+beider Varianten möglich (je mindestens die Hälfte des Ausschnitts, maximal
+zwei Sekunden). Springen, mehrfaches Wiederholen desselben Fragments und
+Wiedergabefehler geben keine zusätzlichen Hörsekunden. Dies bestätigt
+Wiedergabe, nicht die Aufmerksamkeit der Person. Abschnittsblindtests
+bleiben für gezielte Beurteilungen verfügbar. Keine neuen Filter.

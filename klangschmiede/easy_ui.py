@@ -8,6 +8,7 @@ from .batch import unique_sources, render_batch, save_suggestions
 from .engine import Cancelled, EngineError
 from .personal import record_vote
 from .character import PREFERENCE_CHARACTER_LABELS
+from .easy_view import outcome, export_folder, PlaybackEvidence
 import sqlite3
 
 
@@ -28,6 +29,7 @@ class EasyPage(Gtk.ScrolledWindow):
         self.busy = False
         self.saving = False
         self.played = set()
+        self.evidence = PlaybackEvidence(0)
         root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL,spacing=18,
                        margin_top=26,margin_bottom=26,margin_start=24,margin_end=24,
                        width_request=320)
@@ -52,16 +54,20 @@ class EasyPage(Gtk.ScrolledWindow):
         self.format.connect("notify::selected",lambda *_:self._invalidate())
         fmtrow.append(self.format)
         root.append(fmtrow)
+        options = Gtk.Expander(label="Optionale Einstellungen: KI und Hörprofil")
+        option_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL,spacing=8)
+        options.set_child(option_box)
+        root.append(options)
         self.ai = Gtk.CheckButton(label="Gesang zusätzlich mit KI prüfen und schützen")
         self.ai.set_sensitive(False)
         self.ai.connect("toggled",lambda *_:self._invalidate())
-        root.append(self.ai)
+        option_box.append(self.ai)
         self.ai_info = Gtk.Label(label="Optionale lokale KI; kein Upload deiner Musik. Installation und erster Modellabruf benötigen Internet.",wrap=True,xalign=0)
         self.ai_info.add_css_class("dim-label")
-        root.append(self.ai_info)
+        option_box.append(self.ai_info)
         self.install = Gtk.Button(label="KI einrichten (optional, ca. 1,2 GB)")
         self.install.connect("clicked",lambda *_:parent.on_install_stems(None))
-        root.append(self.install)
+        option_box.append(self.install)
         learning = Gtk.Box(spacing=8)
         self.learn = Gtk.CheckButton(label="Persönlichen Klang bevorzugen",active=True)
         self.learn.set_hexpand(True)
@@ -71,7 +77,7 @@ class EasyPage(Gtk.ScrolledWindow):
         self.preferences = Gtk.Button(label="Hörprofil …")
         self.preferences.connect("clicked",parent.on_preferences)
         learning.append(self.preferences)
-        root.append(learning)
+        option_box.append(learning)
         self.start = Gtk.Button(label="Songs automatisch prüfen")
         self.start.add_css_class("suggested-action")
         self.start.connect("clicked",self._start)
@@ -83,6 +89,12 @@ class EasyPage(Gtk.ScrolledWindow):
         self.cancel = Gtk.Button(label="Abbrechen")
         self.cancel.connect("clicked",lambda *_:(parent.cancel_event.set(),parent.progress.set_text("Wird abgebrochen …")))
         root.append(self.cancel)
+        self.outcome_title = Gtk.Label(xalign=0,wrap=True)
+        self.outcome_title.add_css_class("title-2")
+        root.append(self.outcome_title)
+        self.next_step = Gtk.Label(xalign=0,wrap=True)
+        self.next_step.set_max_width_chars(64)
+        root.append(self.next_step)
         self.message = Gtk.Label(label="Die Automatik prüft verschiedene sanfte Varianten. Das Original bleibt erhalten.",xalign=0,wrap=True)
         self.message.add_css_class("heading")
         self.message.set_max_width_chars(64)
@@ -150,7 +162,15 @@ class EasyPage(Gtk.ScrolledWindow):
         root.append(self.section_box)
         self.final_report = Gtk.Label(xalign=0,wrap=True,selectable=True)
         self.final_report.set_max_width_chars(64)
-        root.append(self.final_report)
+        self.final_details = Gtk.Expander(label="Technische Abschlusskontrolle")
+        self.final_details.set_child(self.final_report)
+        root.append(self.final_details)
+        self.destination = Gtk.Label(xalign=0,wrap=True,selectable=True)
+        self.destination.set_max_width_chars(64)
+        root.append(self.destination)
+        self.pick_destination = Gtk.Button(label="Speicherordner ändern …")
+        self.pick_destination.connect("clicked",parent.on_pick_dir)
+        root.append(self.pick_destination)
         self.save = Gtk.Button(label="Vorschlag speichern")
         self.save.add_css_class("suggested-action")
         self.save.connect("clicked",self._save)
@@ -194,13 +214,23 @@ class EasyPage(Gtk.ScrolledWindow):
         self.save_all.set_sensitive(bool(has_batch))
         self.listen.set_visible(bool(listen))
         self.proposal.set_sensitive(bool(listen and self.result.suggestion in self.players))
-        self.final_report.set_visible(bool(available and self.result.final_check))
+        self.final_details.set_visible(bool(available and self.result.final_check))
+        self.outcome_title.set_visible(bool(available))
+        self.next_step.set_visible(bool(available))
+        self.destination.set_visible(bool(suggested))
+        self.pick_destination.set_visible(bool(suggested))
+        self.pick_destination.set_sensitive(bool(suggested))
+        self.refresh_destination()
         self.save.set_visible(bool(suggested))
         self.save.set_sensitive(bool(suggested))
         self.open_folder.set_visible(bool(available and self.result.saved_path))
         self.keep.set_visible(bool(available and self.result.can_decline))
         self.keep.set_label("Original behalten")
         self.position.set_visible(bool(listen))
+
+    def refresh_destination(self):
+        if self.result and self.result.can_save:
+            self.destination.set_text(f"Neue Datei speichern in: {export_folder(self.result.source,self.parent_window.out_dir)}")
 
     def set_busy(self,busy):
         self.busy = busy
@@ -231,6 +261,7 @@ class EasyPage(Gtk.ScrolledWindow):
         return True
 
     def pause(self):
+        self.evidence.reset_position()
         for media in self.players.values():
             media.pause()
         if self.active:
@@ -240,6 +271,7 @@ class EasyPage(Gtk.ScrolledWindow):
         self.pause()
         self.players.clear()
         self.played.clear()
+        self.evidence = PlaybackEvidence(0)
         self.active = None
 
     def cleanup(self):
@@ -324,22 +356,28 @@ class EasyPage(Gtk.ScrolledWindow):
         self._clear_players()
         self.result = item = self.batch.items[index]
         self.source = item.source
+        view = outcome(item)
+        self.outcome_title.set_text(view.title)
+        self.next_step.set_text(view.next_step)
         self.message.set_text(item.message + (f"\nSpeichern fehlgeschlagen: {item.save_error}" if item.save_error else "") +
                               (f"\nGespeichert: {item.saved_path}" if item.saved_path else ""))
         label = PREFERENCE_CHARACTER_LABELS.get(item.listening_vote.character,"") if item.listening_vote else ""
-        self.rating_label.set_text(item.rating or ("Nach Anhören: Was klingt besser? Bewertung für " + label + " wird nur lokal gespeichert."))
+        self.rating_label.set_text(item.rating or ("Höre beide Varianten kurz an. Was klingt besser? Bewertung für " + label + " wird nur lokal gespeichert."))
         self._refresh_section_list(0)
         self.quality_report.set_text(item.quality_note)
         self.final_report.set_text(item.final_check.text() if item.final_check else "")
+        self.final_details.set_expanded(bool(item.status=="blocked"))
         self.quality_details.set_expanded(False)
         self.ai_report.set_text(item.ai_note)
         self.ai_report.set_visible(bool(item.ai_note))
         pv = item.comparison
         if pv:
+            self.evidence = PlaybackEvidence(pv.seconds)
             for name,path in pv.clips.items():
                 media = Gtk.MediaFile.new_for_filename(str(path))
                 media.set_loop(True)
                 media.connect("notify::error",self._media_error)
+                media.connect("notify::timestamp",self._media_timestamp,name)
                 self.players[name] = media
             self.position.set_text(f"Hörprobe ab {pv.source_start:.0f} Sekunden; Vorschlag, falls vorhanden, gleich laut.")
         self._refresh()
@@ -416,12 +454,26 @@ class EasyPage(Gtk.ScrolledWindow):
     def _media_error(self,media,*_):
         if media.get_error() is not None:
             self.position.set_text("Wiedergabe fehlgeschlagen. Audio-Ausgabe prüfen.")
-            self.played = {n for n in self.played if self.players.get(n) is not media}
+            for n,player in self.players.items():
+                if player is media:
+                    self.evidence.discard(n)
+                    self.played.discard(n)
             self._refresh()
+
+    def _media_timestamp(self,media,_prop,name):
+        if self.busy or self.active != name or self.players.get(name) is not media or media.get_error() is not None:
+            return
+        if self.evidence.update(name,media.get_timestamp(),media.get_playing(),media.get_property("seeking")) and name not in self.played:
+            self.played.add(name)
+            self._refresh()
+            if self.result and self.result.listening_vote:
+                count = len({ORIGINAL,self.result.suggestion} & self.played)
+                self.position.set_text(f"{count} von 2 Varianten ausreichend angehört.")
 
     def _play(self,name):
         if self.busy or name not in self.players:
             return
+        self.evidence.reset_position()
         current = self.players.get(self.active)
         target = self.players[name]
         if current is not None and current is not target:
@@ -431,8 +483,6 @@ class EasyPage(Gtk.ScrolledWindow):
                 target.seek(ts)
         self.active = name
         target.play()
-        if target.get_error() is None:
-            self.played.add(name)
         self._refresh()
         self.position.set_text("Original wird abgespielt." if name==ORIGINAL else "Vorschlag wird abgespielt.")
 
@@ -491,7 +541,7 @@ class EasyPage(Gtk.ScrolledWindow):
         # Explicit bulk confirmation; no export with analysis alone.
         dialog = Gtk.MessageDialog(transient_for=self.parent_window,modal=True,
                                    text="Alle noch offenen Vorschläge speichern?",
-                                   secondary_text="Nur Vorschläge mit bestandener Abschlusskontrolle werden gespeichert. Originaldateien bleiben erhalten.",
+                                   secondary_text="Auch noch nicht angehörte Vorschläge werden gespeichert, sofern die Abschlusskontrolle bestanden ist. Originaldateien bleiben erhalten.",
                                    buttons=Gtk.ButtonsType.OK_CANCEL)
         def response(dlg,answer):
             dlg.destroy()
