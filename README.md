@@ -799,3 +799,24 @@ zwei Sekunden). Springen, mehrfaches Wiederholen desselben Fragments und
 Wiedergabefehler geben keine zusätzlichen Hörsekunden. Dies bestätigt
 Wiedergabe, nicht die Aufmerksamkeit der Person. Abschnittsblindtests
 bleiben für gezielte Beurteilungen verfügbar. Keine neuen Filter.
+
+
+## Version 4.6 – Automatik-Oberflächentest ohne Paketbau
+
+Aus dem Repository-Stammverzeichnis (vorhandene Linux-Mint-Abhängigkeiten):
+
+```bash
+PYTHONPATH=. /usr/bin/python3 tests/gui_easy_smoke.py --fixtures-only
+PYTHONPATH=. xvfb-run -a /usr/bin/python3 tests/gui_easy_smoke.py
+PYTHONPATH=. /usr/bin/python3 tests/gui_easy_smoke.py --audio
+```
+
+Der erste Aufruf prüft die echten Kontrollsignale und den Export ohne GTK.
+Der zweite prüft die tatsächliche GTK-Oberfläche, einschließlich Songauswahl,
+Stapelstatus, Kontextdialog, gesperrter Bewertung vor Wiedergabe und Speicherziel.
+Der dritte prüft zusätzlich echte Wiedergabe und Hörurteil und benötigt eine
+funktionierende Audioausgabe. Kein Paketbau, keine eigene Musik und keine
+Anmeldung erforderlich. Konfiguration, Hörprofil, Testsignale und Exporte
+liegen in einem temporären Verzeichnis; eine vorhandene App-Instanz wird
+nicht zur Testinstanz. Fehlende GTK-Abhängigkeiten oder fehlendes Display
+führen zu Exitcode 2, eine fehlgeschlagene Prüfung zu einem Fehlercode.

@@ -1,5 +1,10 @@
 # Änderungsprotokoll
 
+## 4.6.0 – Automatik-Oberflächentest ohne Paketbau
+
+- Separater GUI-Praxistest für die Automatik: echte Kontrollsignale, defekte Quelldatei, Vorschlag/Original/Fehler/Sperre, Kontextdialog und Speicherziel. Optional echte Wiedergabe und Hörurteil.
+- Isolierte temporäre Konfiguration, Hörprofil und Export; eigenständiger Test ohne GTK verfügbar. Keine Änderung der Klangverarbeitung.
+
 ## 4.5.0 – Automatik verständlicher bedienen
 
 - Ergebnisüberschrift und nächster Schritt je Status; technische Abschlusskontrolle aufklappbar, bei Sperre geöffnet. Optionale KI- und Hörprofil-Einstellungen zusammengefasst.
