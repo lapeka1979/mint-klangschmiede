@@ -1,5 +1,10 @@
 # Änderungsprotokoll
 
+## 4.7.0 – Blindhörvergleich bei Wiedergabefehlern
+
+- Fehlerhafte Blindhörvarianten verlieren ihre Hörfreigabe; andere Varianten behalten ihre Hörzeit. Ein Fehler kann keine neue Hörzeit freigeben.
+- Optionaler GUI-Audiotest prüft auch den Kontextdialog, beide Varianten und ein simuliertes separates Gesangsurteil. Keine Klangfilter geändert.
+
 ## 4.6.0 – Automatik-Oberflächentest ohne Paketbau
 
 - Separater GUI-Praxistest für die Automatik: echte Kontrollsignale, defekte Quelldatei, Vorschlag/Original/Fehler/Sperre, Kontextdialog und Speicherziel. Optional echte Wiedergabe und Hörurteil.

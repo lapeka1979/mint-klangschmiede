@@ -151,6 +151,36 @@ def run_gui(paths, hashes, target, audio):
             require(not dialog.voice_select.get_sensitive(), "Ungehörtes Gesangsurteil freigegeben")
             require(dialog.comparison.seconds > dialog.comparison.section.end-dialog.comparison.section.start,
                     "Musikalischer Kontext fehlt")
+            if audio:
+                # Start each anonymous clip at the beginning, not the current
+                # A/B switch position. The section includes uncredited context.
+                for index, button in enumerate(dialog.buttons):
+                    dialog._stop()
+                    button.emit("clicked")
+                    media = dialog.section_media[index]
+                    wait_for(lambda: index in dialog.heard or media.get_error() is not None,
+                             "Blindvergleich: Korrekturstelle nicht gehört", 25)
+                    require(media.get_error() is None, "Blindvergleich: Audio-Ausgabe fehlgeschlagen")
+                    if index == 0:
+                        require(not dialog.voice_select.get_sensitive() and not dialog.vote_button.get_sensitive(),
+                                "Eine Variante reicht nicht für ein Urteil")
+                require(dialog.voice_select.get_sensitive(), "Gesangsauswahl nicht freigegeben")
+                require(not dialog.vote_button.get_sensitive(), "Urteil ohne Auswahl freigegeben")
+                # Synthetic tones contain no vocals. This is a deliberately
+                # simulated UI selection in an isolated test database.
+                section = dialog.comparison.section
+                dialog.tie.set_active(True)
+                dialog.voice_select.set_selected(3)
+                require(dialog.vote_button.get_sensitive(), "Bewertung nicht freigegeben")
+                dialog.vote_button.emit("clicked")
+                require(dialog.session.voted and not dialog.vote_button.get_sensitive(),
+                        "Blindurteil nicht aufgedeckt oder doppelt möglich")
+                require(win.preferences.voice_counts("wav").get(section.profile, {}).get("equal") == 1,
+                        "Separates Gesangsurteil fehlt in Testdatenbank")
+                require("Gesang: gleich natürlich" in item.section_ratings.get(section, ""),
+                        "Abschnittsurteil fehlt")
+                require(item.can_save and not target.exists(), "Blindurteil verändert Speicherentscheidung")
+                print("Abschnittswiedergabe und simuliertes Gesangsurteil: OK", flush=True)
             dialog.close()
             require(win.blind_window is None, "Abschnittsvergleich nicht geschlossen")
             page.save.emit("clicked")

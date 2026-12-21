@@ -820,3 +820,15 @@ Anmeldung erforderlich. Konfiguration, Hörprofil, Testsignale und Exporte
 liegen in einem temporären Verzeichnis; eine vorhandene App-Instanz wird
 nicht zur Testinstanz. Fehlende GTK-Abhängigkeiten oder fehlendes Display
 führen zu Exitcode 2, eine fehlgeschlagene Prüfung zu einem Fehlercode.
+
+
+## Version 4.7 – Blindhörvergleich bei Wiedergabefehlern
+
+Bei einem Wiedergabefehler im Blindhörvergleich wird der Hörnachweis der
+betroffenen Variante verworfen; die Bewertung bleibt gesperrt, bis alle
+Varianten wieder ausreichend gehört wurden. Nach bereits abgegebenem
+Urteil wird dieses nicht nachträglich verändert. Der optionale GUI-Test
+mit `--audio` prüft zusätzlich beide Varianten im Kontextdialog und eine
+simulierte Gesangsauswahl in der temporären Testdatenbank. Die synthetischen
+Kontrollsignale enthalten keinen Gesang; dies ist ein Bedienfunktionstest,
+keine Aussage über Stimmqualität.

@@ -94,7 +94,7 @@ class BlindWindow(Gtk.Window):
             for i,name in enumerate(session.names):
                 media = Gtk.MediaFile.new_for_filename(str(comparison.clips[name]))
                 media.connect("notify::timestamp",self._timestamp,i)
-                media.connect("notify::error",self._error)
+                media.connect("notify::error",self._error,i)
                 self.section_media[i] = media
         for radio in [*self.radios, self.tie]:
             radio.set_active(False)
@@ -109,12 +109,13 @@ class BlindWindow(Gtk.Window):
         position = (self.media.get_timestamp() if self.section_mode and self.media is not None
                     and self.media.get_playing() else 0)
         self._stop()
-        if self.section_mode and index in self.section_media:
+        if (self.section_mode and index in self.section_media
+                and self.section_media[index].get_error() is None):
             media = self.section_media[index]
         else:
             media = Gtk.MediaFile.new_for_filename(str(self.comparison.clips[self.session.names[index]]))
             media.connect("notify::timestamp", self._timestamp, index)
-            media.connect("notify::error", self._error)
+            media.connect("notify::error", self._error, index)
             if self.section_mode:
                 self.section_media[index] = media
         self.last_timestamp = None
@@ -122,14 +123,28 @@ class BlindWindow(Gtk.Window):
             media.seek(position)
         self.media = media
         self.status.set_text(f"Variante {index+1} wird abgespielt.")
+        if media.get_error() is not None:
+            self._error(media, None, index)
+            return
         media.play()
 
-    def _error(self, media, *_args):
-        if self.media is media and media.get_error() is not None:
-            self.status.set_text("Wiedergabe fehlgeschlagen. Prüfe die Audio-Ausgabe.")
+    def _error(self, media, _prop, index):
+        if self.session.voted or media.get_error() is None:
+            return
+        if self.media is not media and self.section_media.get(index) is not media:
+            return
+        # A failed stream cannot supply valid listening evidence. Keep other
+        # variants' credit, but require this variant to be heard again.
+        self.heard.discard(index)
+        self.target_intervals.pop(index, None)
+        if self.media is media:
+            self.last_timestamp = None
+        self.buttons[index].set_label(f"▶ Variante {index+1}")
+        self._sync_review_controls()
+        self.status.set_text("Wiedergabe fehlgeschlagen. Prüfe die Audio-Ausgabe.")
 
     def _timestamp(self, media, _prop, index):
-        if self.media is not media or self.session.voted:
+        if self.media is not media or self.session.voted or media.get_error() is not None:
             return
         timestamp = media.get_timestamp()
         if self.section_mode:
@@ -147,13 +162,16 @@ class BlindWindow(Gtk.Window):
             return
         self.heard.add(index)
         self.buttons[index].set_label(f"▶ Variante {index+1} ✓")
-        ready = len(self.heard) == len(self.session.names)
+        self._sync_review_controls()
+        self.status.set_text(f"{len(self.heard)} von {len(self.session.names)} Varianten gehört.")
+
+    def _sync_review_controls(self):
+        ready = not self.session.voted and len(self.heard) == len(self.session.names)
         for radio in [*self.radios, self.tie]:
             radio.set_sensitive(ready)
         if self.voice_review:
             self.voice_select.set_sensitive(ready)
         self._update_vote()
-        self.status.set_text(f"{len(self.heard)} von {len(self.session.names)} Varianten gehört.")
 
     def _update_vote(self, *_args):
         chosen = any(r.get_active() for r in [*self.radios, self.tie])
