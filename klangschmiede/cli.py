@@ -11,8 +11,12 @@ from .engine import PRESETS, EngineError, analyze, master_file
 
 
 def main(argv: list[str] | None = None) -> int:
+    args = list(sys.argv[1:] if argv is None else argv)
+    if args and args[0] == "--liedtext":
+        return lyrics_main(args[1:])
     p = argparse.ArgumentParser(prog="mint-klangschmiede --cli",
-                                description="Suno-Songs mastern (ohne Oberfläche).")
+                                description="Suno-Songs mastern (ohne Oberfläche).",
+                                epilog="Liedtexterkennung: --liedtext DATEI --help (als erster Parameter).")
     p.add_argument("dateien", nargs="*")
     p.add_argument("--ueberwachen", metavar="ORDNER",
                    help="Ordner überwachen und neue Songs automatisch mastern (Strg+C beendet)")
@@ -197,3 +201,37 @@ def watch(folder: str, settings, auto: bool) -> int:
             time.sleep(3)
     except KeyboardInterrupt:
         return 0
+
+
+def lyrics_main(argv):
+    from . import lyrics
+    p = argparse.ArgumentParser(prog="mint-klangschmiede --cli --liedtext",
+                                description="Liedtext lokal erkennen, ohne Mastering.")
+    p.add_argument("datei")
+    p.add_argument("--sprache", choices=lyrics.LANGUAGES, default="auto")
+    p.add_argument("--modell", choices=lyrics.MODELS, default="medium")
+    p.add_argument("--gesang-trennen", action="store_true")
+    p.add_argument("--offline", action="store_true")
+    p.add_argument("--zeitmarken", action="store_true")
+    p.add_argument("--srt", action="store_true")
+    p.add_argument("--ausgabe", help="Neue Textdatei schreiben statt Standardausgabe")
+    a = p.parse_args(argv)
+    try:
+        result = lyrics.transcribe(a.datei, language=a.sprache, model=a.modell,
+                                   isolate=a.gesang_trennen, allow_download=not a.offline,
+                                   progress=lambda msg: print(msg, file=sys.stderr))
+        if not result.lines:
+            print("Kein Text erkannt.", file=sys.stderr)
+            return 1
+        text = result.srt() if a.srt else result.text(a.zeitmarken) + "\n"
+        if a.ausgabe:
+            lyrics.save_text(a.ausgabe, text, a.datei)
+        else:
+            print(text, end="")
+        return 0
+    except KeyboardInterrupt:
+        print("Abgebrochen.", file=sys.stderr)
+        return 130
+    except (EngineError, OSError, ValueError) as exc:
+        print(f"Liedtexterkennung fehlgeschlagen: {exc}", file=sys.stderr)
+        return 1

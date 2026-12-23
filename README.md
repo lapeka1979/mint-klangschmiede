@@ -832,3 +832,40 @@ mit `--audio` prüft zusätzlich beide Varianten im Kontextdialog und eine
 simulierte Gesangsauswahl in der temporären Testdatenbank. Die synthetischen
 Kontrollsignale enthalten keinen Gesang; dies ist ein Bedienfunktionstest,
 keine Aussage über Stimmqualität.
+
+## Liedtext erkennen (ab 4.8.0)
+
+Im Kopfbereich **Liedtext …** wählen (Automatik und Expertenmodus).
+Die Funktion arbeitet unabhängig vom Mastering und verändert die Musikdatei nicht.
+Ein Song kann auch direkt über den Dateiauswahldialog geöffnet werden.
+
+- Sprache automatisch erkennen oder z. B. Polnisch, Deutsch, Englisch auswählen.
+- Modell wählen: small (schneller), medium (Standard) oder large-v3 (höherer
+  Ressourcenbedarf, möglicherweise bessere Erkennung). Die Berechnung läuft
+  auf der CPU mit INT8.
+- Optional den Gesang mit dem vorhandenen Demucs-Profi-Modus isolieren.
+- Ergebnis lesen, bearbeiten, kopieren, Zeitmarken in den unveränderten
+  Text einfügen oder als TXT speichern. SRT enthält den unveränderten
+  KI-Rohtext mit Zeitmarken; manuelle Korrekturen werden nur im TXT gespeichert.
+- Markierungen für unsichere Stellen basieren auf Modellwerten und sind
+  keine Garantie. Gesang, Refrains und Instrumentalpassagen können falsch
+  erkannt werden. Strophen/Refrains und Sänger werden nicht automatisch zugeordnet.
+
+Die erste Erkennung installiert bei erlaubten Downloads Faster-Whisper
+in einer eigenen Python-Umgebung unter `~/.local/share/mint-klangschmiede/lyrics-venv`
+und lädt das gewählte Modell nach `lyrics-modelle` (je nach Modell mehrere GB).
+Danach kann die Erkennung mit geladenem Modell ohne Internet erfolgen:
+Download-Erlaubnis abschalten. Demucs ist dann vorsorglich deaktiviert,
+weil es selbst Modelle nachladen kann. Kein Upload des Songs, keine API-Schlüssel
+oder laufenden Cloud-Kosten. Löschen der beiden genannten Ordner entfernt
+Whisper und dessen Modellcache. Bei abgebrochener Installation erneut starten.
+
+Kommandozeile, ohne Mastering:
+
+```sh
+mint-klangschmiede --cli --liedtext song.mp3 --sprache pl --modell medium
+mint-klangschmiede --cli --liedtext song.mp3 --offline --zeitmarken --ausgabe liedtext.txt
+mint-klangschmiede --cli --liedtext song.mp3 --srt --ausgabe liedtext.srt
+```
+
+Der Export überschreibt keine bestehende Datei.

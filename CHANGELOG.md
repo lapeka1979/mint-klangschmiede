@@ -1,5 +1,11 @@
 # Änderungsprotokoll
 
+## 4.8.0 – Lokale Liedtexterkennung
+
+- Eigenständiger Dialog in Automatik und Expertenmodus: Whisper, Sprachauswahl, optionale Demucs-Gesangstrennung, editierbarer Text, Zeitmarken und TXT-/SRT-Export.
+- Optionale lokale KI-Installation in eigener Umgebung; Offline-Modus mit vorhandenen Modellen. Keine Änderung der Mastering-Filter oder Originaldateien.
+- CLI-Modus `--liedtext` für die Texterkennung ohne Mastering.
+
 ## 4.7.0 – Blindhörvergleich bei Wiedergabefehlern
 
 - Fehlerhafte Blindhörvarianten verlieren ihre Hörfreigabe; andere Varianten behalten ihre Hörzeit. Ein Fehler kann keine neue Hörzeit freigeben.

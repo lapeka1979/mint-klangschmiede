@@ -42,6 +42,7 @@ class Window(Gtk.ApplicationWindow):
         self.preview = None
         self.adaptive_result = None
         self.blind_window = None
+        self.lyrics_window = None
         self.section_items = []
         self.section_decisions = {}
         self.preferences = PreferenceStore(Path(CONFIG).with_name("hoerpraeferenzen.sqlite3"))
@@ -57,6 +58,9 @@ class Window(Gtk.ApplicationWindow):
         about = Gtk.Button(icon_name="help-about-symbolic", tooltip_text="Über")
         about.connect("clicked", self.on_about)
         header.pack_end(about)
+        self.lyrics_button = Gtk.Button(label="Liedtext …")
+        self.lyrics_button.connect("clicked", self.on_lyrics)
+        header.pack_end(self.lyrics_button)
         self.set_titlebar(header)
 
         # Zwei Spalten: links Songs/Ziel/Ausgabe/Protokoll, rechts Klang + Vorhören
@@ -686,6 +690,26 @@ class Window(Gtk.ApplicationWindow):
             return
         self._run_background(self._master_worker, list(self.files), settings,
                              self.cb_auto_batch.get_active(), self.cb_album.get_active())
+
+    def on_lyrics(self, _button):
+        if self.busy or self.blind_window:
+            return
+        if self.lyrics_window:
+            self.lyrics_window.present()
+            return
+        from .lyrics_ui import LyricsWindow
+        source = self._selected_file() if self.expert_toggle.get_active() else self.easy_page.source
+
+        def open_lyrics(paths):
+            if paths and paths[0] and not self.busy and not self.blind_window:
+                if self.lyrics_window is None:
+                    self.lyrics_window = LyricsWindow(self, paths[0])
+                    self.lyrics_window.present()
+
+        if source:
+            open_lyrics([source])
+        else:
+            self._open_files("Song für Liedtexterkennung wählen", False, open_lyrics)
 
     def on_about(self, _b) -> None:
         Gtk.AboutDialog(transient_for=self, modal=True, program_name="Klangschmiede",
@@ -1454,7 +1478,8 @@ class Window(Gtk.ApplicationWindow):
         if self.watcher is None:
             return False  # Timer beenden
         self.watch_queue += [f for f in self.watcher.poll() if f not in self.watch_queue]
-        if self.watch_queue and not self.busy and not self.blind_window and self.expert_toggle.get_active():
+        if (self.watch_queue and not self.busy and not self.blind_window
+                and not self.lyrics_window and self.expert_toggle.get_active()):
             files, self.watch_queue = self.watch_queue, []
             self.write("Neue Songs gefunden: " + ", ".join(Path(f).name for f in files))
             settings = self.current_settings()
@@ -1527,6 +1552,9 @@ class Window(Gtk.ApplicationWindow):
             pass
 
     def on_close(self, *_args) -> bool:
+        if self.lyrics_window and self.lyrics_window.running:
+            self.lyrics_window.close()
+            return True
         if self.easy_page.saving:
             self.cancel_event.set()
             self.progress.set_text("Speichervorgang wird sicher beendet …")
@@ -1538,6 +1566,8 @@ class Window(Gtk.ApplicationWindow):
         self.save_settings()
         if self.blind_window:
             self.blind_window.close()
+        if self.lyrics_window:
+            self.lyrics_window.close()
         self._stop_players()
         if self.preview:
             self.preview.cleanup()
@@ -1549,6 +1579,7 @@ class Window(Gtk.ApplicationWindow):
         self.cancel_event.clear()
         self.easy_page.set_busy(True)
         self.expert_toggle.set_sensitive(False)
+        self.lyrics_button.set_sensitive(False)
         self.start.set_sensitive(False)
         self.compare_build.set_sensitive(False)
         self.adaptive_build.set_sensitive(False)
@@ -1578,6 +1609,7 @@ class Window(Gtk.ApplicationWindow):
         self.busy = False
         self.easy_page.set_busy(False)
         self.expert_toggle.set_sensitive(True)
+        self.lyrics_button.set_sensitive(True)
         self.start.set_sensitive(True)
         self.cancel.set_sensitive(False)
         self.pv_build.set_sensitive(True)
